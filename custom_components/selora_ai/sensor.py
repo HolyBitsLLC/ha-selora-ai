@@ -715,6 +715,7 @@ class LLMBudgetStatusSensor(_LLMBudgetBaseSensor):
     _attr_unique_id = "selora_ai_hub_budget_status"
     _attr_name = "LLM Budget Status"
     _attr_icon = "mdi:gauge"
+    _attr_state_class = None
 
     def _value_for(self, snapshot: dict[str, Any]) -> str:
         return str(snapshot.get("status") or "disabled")

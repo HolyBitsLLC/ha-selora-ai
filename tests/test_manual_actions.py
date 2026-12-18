@@ -393,7 +393,8 @@ async def test_analyzer_saves_review_only_suggestion(
     assert len(pending) == 1
     suggestion = pending[0]
     assert suggestion["status"] == "pending"
-    assert suggestion["automation_data"]["triggers"][0]["platform"] == "time"
+    trigger = suggestion["automation_data"]["triggers"][0]
+    assert trigger.get("trigger", trigger.get("platform")) == "time"
     assert suggestion["automation_data"]["actions"][0]["action"] == "light.turn_on"
     assert "Alice" in suggestion["description"]
     # Review-only: nothing was written to automations.yaml / created as an

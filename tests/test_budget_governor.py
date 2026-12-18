@@ -27,6 +27,8 @@ from custom_components.selora_ai.const import (
     CONF_BUDGET_MONTHLY_USD,
     CONF_BUDGET_SOFT_PACING_SECONDS,
 )
+from custom_components.selora_ai.llm_client import LLMClient
+from custom_components.selora_ai.providers import create_provider
 from custom_components.selora_ai.usage_store import UsageStore
 
 
@@ -165,8 +167,12 @@ async def test_soft_limit_paces_background_but_allows_interactive(hass, usage_st
 
 
 async def test_local_usage_excluded_when_exempt_and_included_when_not(hass, usage_store) -> None:
-    await usage_store.record(_event(provider="ollama", model="llama4", input_tokens=900))
-    await usage_store.record(_event(provider="anthropic", input_tokens=100, cost_usd=0.5))
+    await usage_store.record(
+        _event(provider="ollama", model="llama4", input_tokens=900, output_tokens=0)
+    )
+    await usage_store.record(
+        _event(provider="anthropic", input_tokens=100, output_tokens=0, cost_usd=0.5)
+    )
     options = {
         CONF_BUDGET_ENABLED: True,
         CONF_BUDGET_DAILY_TOKENS: 100,
@@ -208,6 +214,60 @@ async def test_soft_limit_resets_after_reconfigure_above_usage(hass, usage_store
     assert snapshot["status"] == "ok"
     assert snapshot["backoff_seconds"] == 20
     assert snapshot["next_background_at"] is None
+
+
+async def test_llm_client_preflight_blocks_cloud_and_exempts_local(hass, usage_store) -> None:
+    await usage_store.record(_event(cost_usd=1.0))
+    governor = await _governor(
+        hass,
+        usage_store,
+        {
+            CONF_BUDGET_ENABLED: True,
+            CONF_BUDGET_DAILY_USD: 1.0,
+            CONF_BUDGET_DAILY_MODE: "hard",
+        },
+    )
+
+    client = LLMClient(hass, create_provider("anthropic", hass, api_key="test-key"))
+    client.set_budget_governor(governor)
+    client._provider.send_request = AsyncMock(  # type: ignore[method-assign]
+        side_effect=AssertionError("budget governor must block before the provider call")
+    )
+    text, error = await client.send_request(
+        system="s", messages=[{"role": "user", "content": "hi"}]
+    )
+    assert text is None
+    assert error is not None and "hard limit" in error
+    client._provider.send_request.assert_not_awaited()
+
+    result = await client.architect_chat("Tell me a fun fact about cats.", entities=[])
+    assert result["error"] == "budget_hard_limit"
+    assert "hard limit" in result["response"]
+    client._provider.send_request.assert_not_awaited()
+
+    with pytest.raises(ConnectionError, match="hard limit"):
+        await client.analyze_home_data(
+            {
+                "devices": [],
+                "entity_states": [],
+                "automations": [],
+                "recorder_history": [],
+            }
+        )
+
+    # Local providers remain usable under the same hard cloud limit.
+    local_client = LLMClient(
+        hass, create_provider("ollama", hass, host="http://localhost:11434", model="llama4")
+    )
+    local_client.set_budget_governor(governor)
+    assert local_client.is_configured is True
+    local_client._provider.send_request = AsyncMock(  # type: ignore[method-assign]
+        return_value=("local ok", None)
+    )
+    text, error = await local_client.send_request(
+        system="s", messages=[{"role": "user", "content": "hi"}]
+    )
+    assert (text, error) == ("local ok", None)
 
 
 def test_sanitize_budget_updates_and_config() -> None:
