@@ -16,7 +16,7 @@ import { request } from "https";
 import { existsSync, readFileSync, rmSync } from "fs";
 import { execSync } from "child_process";
 
-export const GITHUB_REPO = "SeloraHomes/ha-selora-ai";
+export const GITHUB_REPO = "HolyBitsLLC/ha-selora-ai";
 export const ZIP_FILENAME = "selora_ai.zip";
 export const INTEGRATION_DIR = "custom_components/selora_ai";
 

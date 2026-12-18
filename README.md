@@ -9,13 +9,13 @@ An AI assistant for Home Assistant that knows your home. Ask it to do things, as
 >
 > Automations remain review-only until accepted; versions and the existing accept/decline/dismiss flow are unchanged.
 
-[![Release](https://img.shields.io/github/v/release/SeloraHomes/ha-selora-ai?label=release)](https://github.com/SeloraHomes/ha-selora-ai/releases)
+[![Release](https://img.shields.io/github/v/release/HolyBitsLLC/ha-selora-ai?label=release)](https://github.com/HolyBitsLLC/ha-selora-ai/releases)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2025.1%2B-41BDF5?logo=homeassistant&logoColor=white)](https://www.home-assistant.io/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 [![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?category=Integration&repository=ha-selora-ai&owner=SeloraHomes)
 
-[Documentation](https://selorahomes.com/docs/selora-ai/) · [Installation](https://selorahomes.com/docs/selora-ai/installation/) · [Releases](https://github.com/SeloraHomes/ha-selora-ai/releases) · [Report an issue](https://github.com/SeloraHomes/ha-selora-ai/issues)
+[Documentation](https://selorahomes.com/docs/selora-ai/) · [Installation](https://selorahomes.com/docs/selora-ai/installation/) · [Releases](https://github.com/HolyBitsLLC/ha-selora-ai/releases) · [Report an issue](https://github.com/HolyBitsLLC/ha-selora-ai/issues)
 
 ![Selora AI in action](docs/assets/selora-ai.gif)
 
