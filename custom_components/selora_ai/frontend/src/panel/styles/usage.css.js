@@ -523,4 +523,144 @@ export const usageStyles = css`
     color: var(--primary-text-color);
     background: var(--secondary-background-color, rgba(255, 255, 255, 0.06));
   }
+
+  /* ── LLM Budget card ─────────────────────────────────────────── */
+  .usage-budget-status-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  .usage-budget-status {
+    font-size: 13px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--secondary-background-color, rgba(0, 0, 0, 0.06));
+    color: var(--primary-text-color);
+  }
+  .usage-budget-status--ok {
+    background: rgba(34, 197, 94, 0.14);
+    color: var(--success-color, #15803d);
+  }
+  .usage-budget-status--soft_limit {
+    background: rgba(245, 158, 11, 0.16);
+    color: var(--warning-color, #b45309);
+  }
+  .usage-budget-status--hard_limit {
+    background: rgba(239, 68, 68, 0.16);
+    color: var(--error-color, #b91c1c);
+  }
+  .usage-budget-note {
+    font-size: 12px;
+    color: var(--secondary-text-color);
+  }
+  .usage-budget-periods {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  @media (max-width: 600px) {
+    .usage-budget-periods {
+      grid-template-columns: 1fr;
+    }
+  }
+  .usage-budget-period {
+    border: 1px solid var(--divider-color);
+    border-radius: 10px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .usage-budget-period-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .usage-budget-period-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 11px;
+    color: var(--secondary-text-color);
+  }
+  .usage-budget-badge {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: var(--secondary-background-color, rgba(0, 0, 0, 0.06));
+  }
+  .usage-budget-badge--soft {
+    background: rgba(245, 158, 11, 0.18);
+    color: var(--warning-color, #b45309);
+  }
+  .usage-budget-badge--hard {
+    background: rgba(239, 68, 68, 0.18);
+    color: var(--error-color, #b91c1c);
+  }
+  .usage-budget-mode {
+    font-variant: small-caps;
+  }
+  .usage-budget-metric {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .usage-budget-metric-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .usage-budget-metric-label {
+    color: var(--secondary-text-color);
+  }
+  .usage-budget-metric-value {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--primary-text-color);
+  }
+  .usage-budget-metric-pct {
+    font-weight: 400;
+    color: var(--secondary-text-color);
+  }
+  .usage-budget-metric-foot,
+  .usage-budget-reset,
+  .usage-budget-foot {
+    font-size: 11px;
+    color: var(--secondary-text-color);
+    font-variant-numeric: tabular-nums;
+  }
+  .usage-budget-foot {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 10px;
+  }
+  .usage-budget-bar {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--secondary-background-color, rgba(0, 0, 0, 0.08));
+    overflow: hidden;
+  }
+  .usage-budget-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--primary-color);
+    transition: width 0.3s ease;
+  }
+  .usage-budget-bar-fill--warn {
+    background: #f59e0b;
+  }
+  .usage-budget-bar-fill--over {
+    background: #ef4444;
+  }
 `;

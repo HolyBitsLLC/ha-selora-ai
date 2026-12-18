@@ -165,12 +165,21 @@ export async function loadUsageStats(host) {
       return {};
     });
 
-  const [periods, recent, pricingDefaults, persistedBreakdown] =
+  const budgetPromise = host.hass
+    .callWS({ type: "selora_ai/usage/budget" })
+    .then((r) => r?.status || null)
+    .catch((err) => {
+      console.warn("Selora AI: failed to fetch budget status", err);
+      return null;
+    });
+
+  const [periods, recent, pricingDefaults, persistedBreakdown, budgetState] =
     await Promise.all([
       periodPromise,
       recentPromise,
       pricingPromise,
       breakdownPromise,
+      budgetPromise,
     ]);
 
   // Auto-default the filter to the active provider only when the
@@ -230,6 +239,7 @@ export async function loadUsageStats(host) {
   host._pricingDefaults = pricingDefaults;
   host._usageBreakdown = persistedBreakdown;
   host._usageFilteredTotals = filteredTotals;
+  host._budgetState = budgetState;
   host.requestUpdate();
 }
 
@@ -973,6 +983,245 @@ function _renderPricingCard(host) {
   `;
 }
 
+// ── Budget card ──────────────────────────────────────────────────────
+
+function _budgetStatusLabel(host, status) {
+  switch (status) {
+    case "ok":
+      return host._t("usage_budget_status_ok", "Within budget");
+    case "soft_limit":
+      return host._t(
+        "usage_budget_status_soft",
+        "Soft limit reached — background calls are paced",
+      );
+    case "hard_limit":
+      return host._t(
+        "usage_budget_status_hard",
+        "Hard limit reached — cloud calls are blocked",
+      );
+    case "disabled":
+      return host._t("usage_budget_status_disabled", "Budgets are off");
+    default:
+      return status || host._t("usage_budget_status_loading", "Loading…");
+  }
+}
+
+function _budgetBar(percent) {
+  const pct = Math.max(0, Math.min(100, Number(percent) || 0));
+  const tone = pct >= 100 ? "over" : pct >= 85 ? "warn" : "normal";
+  return html`
+    <div class="usage-budget-bar">
+      <div
+        class="usage-budget-bar-fill usage-budget-bar-fill--${tone}"
+        style="width:${Math.max(pct > 0 ? 2 : 0, pct)}%;"
+      ></div>
+    </div>
+  `;
+}
+
+function _renderBudgetMetric(
+  host,
+  { label, used, limit, unit, percent, remaining },
+) {
+  const hasLimit = limit !== null && limit !== undefined;
+  const usedText = unit === "usd" ? _fmtUsd(used) : _fmtTokens(used);
+  const limitText = unit === "usd" ? _fmtUsd(limit) : _fmtTokens(limit);
+  const remainingText =
+    unit === "usd" ? _fmtUsd(remaining) : _fmtTokens(remaining);
+  return html`
+    <div class="usage-budget-metric">
+      <div class="usage-budget-metric-head">
+        <span class="usage-budget-metric-label">${label}</span>
+        <span class="usage-budget-metric-value">
+          ${
+            hasLimit
+              ? html`${usedText} / ${limitText}
+                  <span class="usage-budget-metric-pct">
+                    (${Number(percent || 0).toFixed(1)}%)
+                  </span>`
+              : html`${usedText}
+                  <span class="usage-budget-metric-pct">
+                    ${host._t("usage_budget_no_limit", "no limit")}
+                  </span>`
+          }
+        </span>
+      </div>
+      ${hasLimit ? _budgetBar(percent) : ""}
+      ${
+        hasLimit
+          ? html`<div class="usage-budget-metric-foot">
+              ${host._t("usage_budget_remaining", "Remaining:")}
+              ${remainingText}
+            </div>`
+          : ""
+      }
+    </div>
+  `;
+}
+
+function _renderBudgetPeriod(host, title, period) {
+  if (!period) return "";
+  const mode = period.mode === "hard" ? "hard" : "soft";
+  const periodStatus = period.status || "ok";
+  const badge =
+    periodStatus === "hard_limit"
+      ? html`<span class="usage-budget-badge usage-budget-badge--hard"
+          >${host._t("usage_budget_badge_hard", "Hard limit")}</span
+        >`
+      : periodStatus === "soft_limit"
+        ? html`<span class="usage-budget-badge usage-budget-badge--soft"
+            >${host._t("usage_budget_badge_soft", "Soft limit")}</span
+          >`
+        : html`<span class="usage-budget-badge"
+            >${host._t("usage_budget_badge_ok", "OK")}</span
+          >`;
+  const resetAt = period.reset_at
+    ? new Date(period.reset_at).toLocaleString(undefined, {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "";
+  return html`
+    <div class="usage-budget-period">
+      <div class="usage-budget-period-head">
+        <strong>${title}</strong>
+        <span class="usage-budget-period-meta">
+          ${badge}
+          <span class="usage-budget-mode">
+            ${host._t("usage_budget_mode_prefix", "mode:")} ${mode}
+          </span>
+        </span>
+      </div>
+      ${_renderBudgetMetric(host, {
+        label: host._t("usage_budget_usd_label", "Spend"),
+        used: period.usd,
+        limit: period.usd_limit,
+        remaining: period.usd_remaining,
+        percent: period.usd_percent,
+        unit: "usd",
+      })}
+      ${_renderBudgetMetric(host, {
+        label: host._t("usage_budget_tokens_label", "Tokens"),
+        used: period.tokens,
+        limit: period.tokens_limit,
+        remaining: period.tokens_remaining,
+        percent: period.tokens_percent,
+        unit: "tokens",
+      })}
+      ${
+        resetAt
+          ? html`<div class="usage-budget-reset">
+              ${host._t("usage_budget_resets", "Resets")} ${resetAt}
+            </div>`
+          : ""
+      }
+    </div>
+  `;
+}
+
+function _renderBudgetCard(host) {
+  const snapshot = host._budgetState;
+  const config = host._config || {};
+  const enabled = snapshot?.enabled ?? config.budget_enabled === true;
+  const status = snapshot?.status || (enabled ? "loading" : "disabled");
+  const softBackoffActive =
+    status === "soft_limit" && snapshot?.next_background_at;
+  return html`
+    <div class="section-card">
+      <div class="section-card-header section-card-header--with-action">
+        <h3>${host._t("usage_budget_title", "LLM Budget")}</h3>
+        <button
+          class="section-card-action"
+          @click=${() => {
+            host._setActiveTab("settings");
+            host.requestUpdate();
+          }}
+        >
+          <ha-icon icon="mdi:tune-variant"></ha-icon>
+          <span>${host._t("usage_budget_configure", "Configure")}</span>
+          <ha-icon
+            icon="mdi:chevron-right"
+            class="section-card-action-chevron"
+          ></ha-icon>
+        </button>
+      </div>
+      <div class="usage-budget-status-row">
+        <span class="usage-budget-status usage-budget-status--${status}">
+          ${_budgetStatusLabel(host, status)}
+        </span>
+        ${
+          snapshot?.exempt_local
+            ? html`<span class="usage-budget-note">
+                ${host._t(
+                  "usage_budget_local_exempt_note",
+                  "Local providers exempt (not counted)",
+                )}
+              </span>`
+            : ""
+        }
+      </div>
+      ${
+        enabled && snapshot
+          ? html`
+              <div class="usage-budget-periods">
+                ${_renderBudgetPeriod(
+                  host,
+                  host._t("usage_budget_daily", "Daily"),
+                  snapshot.daily,
+                )}
+                ${_renderBudgetPeriod(
+                  host,
+                  host._t("usage_budget_monthly", "Monthly"),
+                  snapshot.monthly,
+                )}
+              </div>
+              ${
+                softBackoffActive ||
+                snapshot.blocked_calls > 0 ||
+                snapshot.paced_calls > 0
+                  ? html`
+                      <div class="usage-budget-foot">
+                        ${
+                          softBackoffActive
+                            ? html`<span
+                                >${host._t(
+                                  "usage_budget_next_background",
+                                  "Next background call after",
+                                )}
+                                ${new Date(
+                                  snapshot.next_background_at,
+                                ).toLocaleTimeString()}</span
+                              >`
+                            : ""
+                        }
+                        <span
+                          >${host._t("usage_budget_paced_calls", "Paced:")}
+                          ${snapshot.paced_calls || 0}</span
+                        >
+                        <span
+                          >${host._t("usage_budget_blocked_calls", "Blocked:")}
+                          ${snapshot.blocked_calls || 0}</span
+                        >
+                      </div>
+                    `
+                  : ""
+              }
+            `
+          : html`
+              <p class="usage-help" style="margin-top:8px;">
+                ${host._t(
+                  "usage_budget_disabled_help",
+                  "Set daily/monthly spend or token limits in Settings → LLM Budget to pause or pace cloud calls automatically.",
+                )}
+              </p>
+            `
+      }
+    </div>
+  `;
+}
+
 // ── Main render ──────────────────────────────────────────────────────
 
 export function renderUsage(host) {
@@ -1172,7 +1421,7 @@ export function renderUsage(host) {
           }
         </div>
 
-        ${filterChips}
+        ${filterChips} ${_renderBudgetCard(host)}
         ${
           sensorsMissing && recent !== null && recent.length === 0
             ? html`

@@ -750,6 +750,8 @@ class SeloraAIPanel extends LitElement {
     this._savingLlmConfig = false;
     this._savingAdvancedConfig = false;
     this._savingHouseholdProfile = false;
+    this._savingBudgetConfig = false;
+    this._budgetState = null;
     this._clearingCache = false;
     this._llmSaveStatus = null;
     this._showApiKeyInput = false;
@@ -1533,6 +1535,39 @@ class SeloraAIPanel extends LitElement {
         // discards an unsaved edit and snaps the field back under a success toast.
         household_profile: this._config.household_profile ?? "",
         llm_pricing_overrides: this._config.llm_pricing_overrides ?? {},
+        // Behavior learning filters (manual-action analyzer)
+        manual_action_analysis_enabled:
+          this._config.manual_action_analysis_enabled !== false,
+        manual_action_lookback_days:
+          parseInt(this._config.manual_action_lookback_days, 10) || 7,
+        manual_action_min_occurrences:
+          parseInt(this._config.manual_action_min_occurrences, 10) || 3,
+        manual_action_include_users:
+          this._config.manual_action_include_users ?? [],
+        manual_action_exclude_users:
+          this._config.manual_action_exclude_users ?? [],
+        manual_action_include_domains:
+          this._config.manual_action_include_domains ?? [],
+        manual_action_exclude_domains:
+          this._config.manual_action_exclude_domains ?? [],
+        manual_action_exclude_entities:
+          this._config.manual_action_exclude_entities ?? [],
+        // Carry any unsaved edits from the LLM Budget card so this save's
+        // config reload doesn't snap them back.
+        budget_enabled: this._config.budget_enabled === true,
+        budget_daily_usd: Number(this._config.budget_daily_usd) || 0,
+        budget_monthly_usd: Number(this._config.budget_monthly_usd) || 0,
+        budget_daily_tokens:
+          parseInt(this._config.budget_daily_tokens, 10) || 0,
+        budget_monthly_tokens:
+          parseInt(this._config.budget_monthly_tokens, 10) || 0,
+        budget_daily_mode:
+          this._config.budget_daily_mode === "hard" ? "hard" : "soft",
+        budget_monthly_mode:
+          this._config.budget_monthly_mode === "soft" ? "soft" : "hard",
+        budget_exempt_local: this._config.budget_exempt_local !== false,
+        budget_soft_pacing_seconds:
+          parseInt(this._config.budget_soft_pacing_seconds, 10) || 60,
         telemetry_enabled: this._config.telemetry_enabled === true,
         // Deciding the toggle here counts as seeing the prompt — mark it
         // so the one-time consent banner never reappears afterwards.

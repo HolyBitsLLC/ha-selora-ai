@@ -41,10 +41,12 @@ from .const import (
     HOME_HEALTH_UNIQUE_ID,
     KNOWN_INTEGRATIONS,
     SIGNAL_ACTIVITY_LOG,
+    SIGNAL_BUDGET_STATE,
     SIGNAL_DEVICES_UPDATED,
     SIGNAL_INSIGHTS_UPDATED,
     SIGNAL_LLM_USAGE,
 )
+from .budget import get_budget_governor
 from .health_events import NOTIFY_CHECKS, async_confirmed_issues
 from .helpers import device_entries
 
@@ -123,6 +125,11 @@ async def async_setup_entry(
         LLMTokensOutSensor(hass, entry),
         LLMCallsSensor(hass, entry),
         LLMCostSensor(hass, entry),
+        LLMBudgetStatusSensor(hass, entry),
+        LLMBudgetDailySpendSensor(hass, entry),
+        LLMBudgetMonthlySpendSensor(hass, entry),
+        LLMBudgetDailyTokensSensor(hass, entry),
+        LLMBudgetMonthlyTokensSensor(hass, entry),
         HomeHealthSensor(hass, entry),
         HealthIssuesSensor(hass),
     ]
@@ -621,6 +628,150 @@ class LLMCostSensor(_LLMUsageBaseSensor):
 
     def _delta_for(self, payload: dict[str, Any]) -> float:
         return float(payload.get("cost_usd", 0.0) or 0.0)
+
+
+# ── LLM Budget Governor Sensors ─────────────────────────────────────
+#
+# Live views of the budget governor: overall status plus current-period
+# spend/tokens with limit/remaining/percent attributes. Daily/monthly values
+# are gauges (they reset at the period boundary), not total_increasing.
+
+
+def _budget_common_attributes(snapshot: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "status": snapshot.get("status"),
+        "enabled": snapshot.get("enabled"),
+        "configured": snapshot.get("configured"),
+        "exempt_local": snapshot.get("exempt_local"),
+        "daily": snapshot.get("daily"),
+        "monthly": snapshot.get("monthly"),
+        "soft_pacing_seconds": snapshot.get("soft_pacing_seconds"),
+        "backoff_seconds": snapshot.get("backoff_seconds"),
+        "next_background_at": snapshot.get("next_background_at"),
+        "blocked_calls": snapshot.get("blocked_calls", 0),
+        "paced_calls": snapshot.get("paced_calls", 0),
+        "last_provider": snapshot.get("last_provider"),
+        "last_provider_local": snapshot.get("last_provider_local"),
+    }
+
+
+class _LLMBudgetBaseSensor(SensorEntity):
+    """Base for budget sensors fed by SIGNAL_BUDGET_STATE plus a 60s poll."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.hass = hass
+        self._entry = entry
+        self._snapshot: dict[str, Any] = get_budget_governor(hass).snapshot()
+        self._unsub_signal: Callable[[], None] | None = None
+        self._unsub_timer: Callable[[], None] | None = None
+        self._attr_device_info = _hub_device_info()
+
+    def _value_for(self, snapshot: dict[str, Any]) -> Any:
+        raise NotImplementedError
+
+    @property
+    def native_value(self) -> Any:
+        return self._value_for(self._snapshot)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return _budget_common_attributes(self._snapshot)
+
+    async def async_added_to_hass(self) -> None:
+        self._snapshot = get_budget_governor(self.hass).snapshot()
+
+        @callback
+        def _on_state(snapshot: dict[str, Any]) -> None:
+            if isinstance(snapshot, dict):
+                self._snapshot = snapshot
+            else:
+                self._snapshot = get_budget_governor(self.hass).snapshot()
+            self.async_write_ha_state()
+
+        @callback
+        def _on_tick(_now: datetime) -> None:
+            self._snapshot = get_budget_governor(self.hass).snapshot()
+            self.async_write_ha_state()
+
+        self._unsub_signal = async_dispatcher_connect(
+            self.hass, SIGNAL_BUDGET_STATE, _on_state
+        )
+        self._unsub_timer = async_track_time_interval(
+            self.hass, _on_tick, _UPDATE_INTERVAL
+        )
+
+    async def async_will_remove_from_hass(self) -> None:
+        if self._unsub_signal:
+            self._unsub_signal()
+            self._unsub_signal = None
+        if self._unsub_timer:
+            self._unsub_timer()
+            self._unsub_timer = None
+
+
+class LLMBudgetStatusSensor(_LLMBudgetBaseSensor):
+    """Overall budget governor state: disabled / ok / soft_limit / hard_limit."""
+
+    _attr_unique_id = "selora_ai_hub_budget_status"
+    _attr_name = "LLM Budget Status"
+    _attr_icon = "mdi:gauge"
+
+    def _value_for(self, snapshot: dict[str, Any]) -> str:
+        return str(snapshot.get("status") or "disabled")
+
+
+class LLMBudgetDailySpendSensor(_LLMBudgetBaseSensor):
+    """Estimated cloud spend for the current local day."""
+
+    _attr_unique_id = "selora_ai_hub_budget_daily_spend"
+    _attr_name = "LLM Daily Spend"
+    _attr_icon = "mdi:cash-clock"
+    _attr_native_unit_of_measurement = CURRENCY_DOLLAR
+    _attr_suggested_display_precision = 4
+
+    def _value_for(self, snapshot: dict[str, Any]) -> float:
+        return float((snapshot.get("daily") or {}).get("usd", 0.0) or 0.0)
+
+
+class LLMBudgetMonthlySpendSensor(_LLMBudgetBaseSensor):
+    """Estimated cloud spend for the current calendar month."""
+
+    _attr_unique_id = "selora_ai_hub_budget_monthly_spend"
+    _attr_name = "LLM Monthly Spend"
+    _attr_icon = "mdi:cash-multiple"
+    _attr_native_unit_of_measurement = CURRENCY_DOLLAR
+    _attr_suggested_display_precision = 4
+
+    def _value_for(self, snapshot: dict[str, Any]) -> float:
+        return float((snapshot.get("monthly") or {}).get("usd", 0.0) or 0.0)
+
+
+class LLMBudgetDailyTokensSensor(_LLMBudgetBaseSensor):
+    """Total input + output tokens for the current local day."""
+
+    _attr_unique_id = "selora_ai_hub_budget_daily_tokens"
+    _attr_name = "LLM Daily Tokens"
+    _attr_icon = "mdi:counter"
+    _attr_native_unit_of_measurement = "tokens"
+
+    def _value_for(self, snapshot: dict[str, Any]) -> int:
+        return int((snapshot.get("daily") or {}).get("tokens", 0) or 0)
+
+
+class LLMBudgetMonthlyTokensSensor(_LLMBudgetBaseSensor):
+    """Total input + output tokens for the current calendar month."""
+
+    _attr_unique_id = "selora_ai_hub_budget_monthly_tokens"
+    _attr_name = "LLM Monthly Tokens"
+    _attr_icon = "mdi:counter"
+    _attr_native_unit_of_measurement = "tokens"
+
+    def _value_for(self, snapshot: dict[str, Any]) -> int:
+        return int((snapshot.get("monthly") or {}).get("tokens", 0) or 0)
 
 
 # ── Home Health Sensor (Insights health score surface) ──────────────

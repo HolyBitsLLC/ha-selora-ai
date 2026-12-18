@@ -13,6 +13,7 @@ no entries for ``selora_cloud`` ever reach this store.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Collection
 from datetime import date, datetime, timedelta
 import logging
 from typing import TYPE_CHECKING, Any, TypedDict
@@ -203,15 +204,19 @@ class UsageStore:
         *,
         provider: str | None = None,
         model: str | None = None,
+        exclude_providers: Collection[str] | None = None,
     ) -> UsageBucket:
         """Return a flat sum for the range, optionally filtered by provider/model."""
         await self._ensure_loaded()
         if self._data is None:
             return _empty_bucket()
+        excluded = set(exclude_providers or ())
         totals = _empty_bucket()
         for day in self._iter_days(range_key):
             for prov, models in self._data["days"][day].items():
                 if provider is not None and prov != provider:
+                    continue
+                if prov in excluded:
                     continue
                 for mdl, bucket in models.items():
                     # ``model=""`` is a legitimate filter (the no-model

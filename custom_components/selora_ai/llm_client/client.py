@@ -136,10 +136,29 @@ from .usage import UsageTracker
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
+    from ..budget import BudgetDecision, BudgetGovernor
     from ..providers.base import LLMProvider
     from ..tool_executor import ToolExecutor
 
 _LOGGER = logging.getLogger(__name__)
+
+_BUDGET_ERROR_PREFIX = "budget_blocked:"
+
+
+def _budget_error_string(decision: BudgetDecision) -> str:
+    """Encode a blocked budget decision in a string error result."""
+    return f"{_BUDGET_ERROR_PREFIX}{decision.code or 'budget'}:{decision.message}"
+
+
+def _parse_budget_error(error: str | None) -> tuple[str, str] | None:
+    """Decode a budget error string into ``(code, message)``."""
+    if not error or not error.startswith(_BUDGET_ERROR_PREFIX):
+        return None
+    rest = error[len(_BUDGET_ERROR_PREFIX) :]
+    code, sep, message = rest.partition(":")
+    if not sep:
+        return code or "budget_blocked", error
+    return code or "budget_blocked", message or rest
 
 
 # Verb → domains the verb can actually address. A verb absent here is
@@ -822,6 +841,7 @@ class LLMClient:
         self._lookback_days = lookback_days
         self._household_profile = household_profile or ""
         self._usage = UsageTracker(hass, provider, pricing_overrides)
+        self._budget_governor: BudgetGovernor | None = None
 
     def set_pricing_overrides(
         self,
@@ -829,6 +849,22 @@ class LLMClient:
     ) -> None:
         """Replace the in-memory pricing overrides used by the cost estimator."""
         self._usage.set_pricing_overrides(overrides)
+
+    def set_budget_governor(self, governor: BudgetGovernor | None) -> None:
+        """Attach the shared budget governor used for preflight checks."""
+        self._budget_governor = governor
+
+    async def _budget_block(self, kind: str) -> BudgetDecision | None:
+        """Return the blocking budget decision for *kind*, or None if allowed."""
+        governor = self._budget_governor
+        if governor is None:
+            return None
+        decision = await governor.check_call(
+            kind,
+            provider_type=self._provider.provider_type,
+            is_local=bool(getattr(self._provider, "is_local", False)),
+        )
+        return None if decision.allowed else decision
 
     def set_household_profile(self, profile: str | None) -> None:
         """Replace the in-memory household profile injected into prompts.
@@ -1034,6 +1070,10 @@ class LLMClient:
         the per-request HTTP timeout (for long reasoning calls); ``log_errors``
         can be set False so an expected/transient failure doesn't log loudly.
         """
+        blocked = await self._budget_block(kind)
+        if blocked is not None:
+            _LOGGER.info("LLM request blocked by budget governor: %s", blocked.message)
+            return None, blocked.message
         with self._usage.scope(kind):
             try:
                 return await self._provider.send_request(
@@ -1064,6 +1104,10 @@ class LLMClient:
         through here instead. A provider/gateway failure surfaces as
         ``(None, error)`` exactly like ``send_request``.
         """
+        blocked = await self._budget_block(kind)
+        if blocked is not None:
+            _LOGGER.info("LLM streamed request blocked by budget governor: %s", blocked.message)
+            return None, blocked.message
         with self._usage.scope(kind):
             try:
                 return await self._collect_stream(system, messages, max_tokens=max_tokens)
@@ -1114,6 +1158,9 @@ class LLMClient:
         if self._provider.is_low_context:
             _LOGGER.debug("Skipping analysis: low-context provider cannot fit home snapshot")
             return []
+        blocked = await self._budget_block("suggestions")
+        if blocked is not None:
+            raise ConnectionError(blocked.message)
 
         system_prompt = build_suggestions_system_prompt(
             self._max_suggestions, household_profile=self._household_profile
@@ -1271,6 +1318,15 @@ class LLMClient:
                 )
             return short_circuit
 
+        blocked = await self._budget_block("chat")
+        if blocked is not None:
+            return {
+                "intent": "answer",
+                "response": blocked.message,
+                "error": blocked.code or "budget_blocked",
+                "config_issue": False,
+            }
+
         with self._usage.scope("chat"):
             if tool_executor is not None:
                 # Ask on every tool-bearing turn, not only when the flag
@@ -1418,6 +1474,17 @@ class LLMClient:
                     user_message=user_message,
                 )
                 if not result_text:
+                    budget_block = _parse_budget_error(error)
+                    if budget_block is not None:
+                        _LOGGER.info("LLM tool-calling turn stopped: %s", budget_block[1])
+                        self._usage.flush("chat")
+                        return {
+                            "intent": "answer",
+                            "response": budget_block[1],
+                            "error": budget_block[0],
+                            "config_issue": False,
+                            "tool_calls": tool_log,
+                        }
                     is_config_issue = bool(
                         error and ("HTTP 401" in error or "credit balance" in error)
                     )
@@ -1627,6 +1694,18 @@ class LLMClient:
         )
         if short_circuit is not None:
             yield json.dumps(short_circuit)
+            return
+
+        blocked = await self._budget_block("chat")
+        if blocked is not None:
+            yield json.dumps(
+                {
+                    "intent": "answer",
+                    "response": blocked.message,
+                    "error": blocked.code or "budget_blocked",
+                    "config_issue": False,
+                }
+            )
             return
 
         with self._usage.scope("chat"):
@@ -1850,6 +1929,14 @@ class LLMClient:
             entity_lines
         )
 
+        blocked = await self._budget_block("command")
+        if blocked is not None:
+            return {
+                "calls": [],
+                "response": blocked.message,
+                "error": blocked.code or "budget_blocked",
+            }
+
         # Keep parsing + command policy inside the scope: their repairs
         # (service_name_inference, friendly_name_strip, …) only capture
         # while the scope's repair buffer is open.
@@ -1885,6 +1972,9 @@ class LLMClient:
         if self._provider.is_low_context:
             cleaned = (user_msg or "").strip()
             return cleaned[:60] or "New conversation"
+        blocked = await self._budget_block("session_title")
+        if blocked is not None:
+            return (user_msg or "")[:60] or "New conversation"
         system = (
             "Generate a concise 3-5 word title summarizing this conversation. "
             "Return only the title text, nothing else."
@@ -1944,6 +2034,8 @@ class LLMClient:
         """
         if self._provider.is_low_context:
             return None
+        if await self._budget_block("version_summary") is not None:
+            return None
         names = "\n".join(f"{eid}: {name}" for eid, name in sorted(entity_names.items()))
         system = (
             _language_directive(language)
@@ -1987,6 +2079,8 @@ class LLMClient:
         failure, and on a low-context provider (no free prose).
         """
         if self._provider.is_low_context:
+            return None
+        if await self._budget_block("next_prompt") is not None:
             return None
         with self._usage.scope("next_prompt"):
             try:
@@ -2378,6 +2472,9 @@ class LLMClient:
             # it count as read only once the backend has taken this request
             # (a refused one is retried with them still the newest).
             round_start = len(messages)
+            blocked = await self._budget_block("chat")
+            if blocked is not None:
+                return None, _budget_error_string(blocked), tool_calls_log
             try:
                 response_data = await self._provider.raw_request(
                     round_system, messages, tools=round_tools
@@ -2661,6 +2758,14 @@ class LLMClient:
             # it count as read only once the backend has taken this request
             # (a refused one is retried with them still the newest).
             round_start = len(messages)
+            blocked = await self._budget_block("chat")
+            if blocked is not None:
+                _LOGGER.info("Streaming chat stopped by budget governor: %s", blocked.message)
+                if streamed_text_parts:
+                    yield "\n\n" + blocked.message
+                else:
+                    yield blocked.message
+                return
             round_kwargs: dict[str, Any] = (
                 {"max_tokens": CHAT_CONDENSE_MAX_TOKENS} if condensing else {}
             )

@@ -10,6 +10,7 @@ export function textInput({
   label,
   value,
   oninput,
+  onchange,
   type = "text",
   placeholder = "",
   style = "",
@@ -26,8 +27,9 @@ export function textInput({
     <input
       class="form-select"
       type=${type}
-      .value=${value || ""}
+      .value=${value ?? ""}
       @input=${oninput}
+      @change=${onchange}
       placeholder=${placeholder}
       style="width:100%;box-sizing:border-box;${style}"
     />

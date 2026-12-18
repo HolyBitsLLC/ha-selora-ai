@@ -129,6 +129,12 @@ class UsageTracker:
             buffer.append(event)
             async_dispatcher_send(self._hass, SIGNAL_LLM_USAGE, event)
             self._hass.bus.async_fire(EVENT_LLM_USAGE, event)
+            # Update the budget governor's in-memory totals synchronously so
+            # back-to-back calls (e.g. tool rounds) see the spend immediately,
+            # before the fire-and-forget persistence task lands.
+            from ..budget import get_budget_governor  # noqa: PLC0415
+
+            get_budget_governor(self._hass).record_event(event)
             self._record_in_store(event)
 
             # Anonymous activity rollup (opt-in, no-op otherwise): call

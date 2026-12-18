@@ -85,6 +85,15 @@ from .const import (
     CONF_AIGATEWAY_USER_ID,
     CONF_ANTHROPIC_API_KEY,
     CONF_ANTHROPIC_MODEL,
+    CONF_BUDGET_DAILY_MODE,
+    CONF_BUDGET_DAILY_TOKENS,
+    CONF_BUDGET_DAILY_USD,
+    CONF_BUDGET_ENABLED,
+    CONF_BUDGET_EXEMPT_LOCAL,
+    CONF_BUDGET_MONTHLY_MODE,
+    CONF_BUDGET_MONTHLY_TOKENS,
+    CONF_BUDGET_MONTHLY_USD,
+    CONF_BUDGET_SOFT_PACING_SECONDS,
     CONF_DISCOVERY_ENABLED,
     CONF_DISCOVERY_END_TIME,
     CONF_DISCOVERY_INTERVAL,
@@ -101,6 +110,14 @@ from .const import (
     CONF_INSIGHTS_INTERVAL,
     CONF_LLM_PRICING_OVERRIDES,
     CONF_LLM_PROVIDER,
+    CONF_MANUAL_ACTION_ENABLED,
+    CONF_MANUAL_ACTION_EXCLUDE_DOMAINS,
+    CONF_MANUAL_ACTION_EXCLUDE_ENTITIES,
+    CONF_MANUAL_ACTION_EXCLUDE_USERS,
+    CONF_MANUAL_ACTION_INCLUDE_DOMAINS,
+    CONF_MANUAL_ACTION_INCLUDE_USERS,
+    CONF_MANUAL_ACTION_LOOKBACK_DAYS,
+    CONF_MANUAL_ACTION_MIN_OCCURRENCES,
     CONF_NEXT_PROMPT_ENABLED,
     CONF_OLLAMA_HOST,
     CONF_OLLAMA_MODEL,
@@ -133,6 +150,7 @@ from .const import (
     DEFAULT_INSIGHTS_EXPORT_RETENTION,
     DEFAULT_INSIGHTS_INTERVAL,
     DEFAULT_LLM_PROVIDER,
+    DEFAULT_MANUAL_ACTION_INTERVAL,
     DEFAULT_OLLAMA_HOST,
     DEFAULT_OLLAMA_MODEL,
     DEFAULT_OPENAI_MODEL,
@@ -151,6 +169,7 @@ from .const import (
     LLM_PROVIDER_OPENROUTER,
     LLM_PROVIDER_SELORA_CLOUD,
     LLM_PROVIDER_SELORA_LOCAL,
+    MANUAL_ACTION_INITIAL_DELAY_SECONDS,
     MIN_INSIGHTS_INTERVAL,
     MODE_SCHEDULED,
     PANEL_ICON,
@@ -747,6 +766,17 @@ def _find_llm(hass: HomeAssistant) -> Any:
         if getattr(llm, "is_configured", False):
             return llm
     return fallback
+
+
+def _find_manual_action_analyzer(hass: HomeAssistant) -> Any:
+    """Find the running ManualActionAnalyzer from an active entry, or None."""
+    for entry_data in hass.data.get(DOMAIN, {}).values():
+        if not isinstance(entry_data, dict):
+            continue
+        analyzer = entry_data.get("manual_action_analyzer")
+        if analyzer is not None:
+            return analyzer
+    return None
 
 
 def _entry_is_configurable_llm(entry_data: dict[str, Any]) -> bool:
@@ -6549,6 +6579,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     pricing_overrides = entry.options.get(CONF_LLM_PRICING_OVERRIDES) or {}
     household_profile = entry.options.get(CONF_HOUSEHOLD_PROFILE, DEFAULT_HOUSEHOLD_PROFILE)
 
+    # Budget governor: set up before any LLM call (including the startup
+    # health check) so limits are enforced from the first request.
+    from .budget import BudgetGovernor
+
+    budget_governor = hass.data.setdefault(DOMAIN, {}).get("_budget_governor")
+    if isinstance(budget_governor, BudgetGovernor):
+        await budget_governor.async_reconfigure(entry.options)
+    else:
+        budget_governor = BudgetGovernor(hass, entry.options)
+        await budget_governor.async_setup()
+        hass.data[DOMAIN]["_budget_governor"] = budget_governor
+
     from .device_manager import DeviceManager
     from .llm_client import LLMClient
     from .llm_client.prompts import async_preload_prompts
@@ -6656,6 +6698,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             pricing_overrides=pricing_overrides,
             household_profile=household_profile,
         )
+
+    if llm is not None:
+        llm.set_budget_governor(budget_governor)
 
     from .collector import DataCollector
 
@@ -6945,28 +6990,85 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         suggestion_generator = SuggestionGenerator(hass, pattern_store, llm)
         hass.data[DOMAIN][entry.entry_id]["suggestion_generator"] = suggestion_generator
 
+        def _publish_proactive_suggestions(suggestions: list[dict[str, Any]]) -> None:
+            """Merge new suggestions into the proactive cache (content-deduped)."""
+            if not suggestions:
+                return
+            existing = hass.data[DOMAIN].get("proactive_suggestions", [])
+            existing_fps: set[str] = set()
+            for s in existing:
+                auto_data = s.get("automation_data", {})
+                if auto_data:
+                    existing_fps.add(suggestion_content_fingerprint(auto_data))
+            for s in suggestions:
+                fp = suggestion_content_fingerprint(s.get("automation_data", {}))
+                if fp not in existing_fps:
+                    existing.append(s)
+                    existing_fps.add(fp)
+            hass.data[DOMAIN]["proactive_suggestions"] = existing[-50:]
+            async_dispatcher_send(hass, SIGNAL_PROACTIVE_SUGGESTIONS)
+
         async def _on_patterns_detected(patterns: list[dict[str, Any]]) -> None:
             """Callback: convert new patterns into proactive suggestions."""
             suggestions = await suggestion_generator.generate_from_patterns(patterns)
-            if suggestions:
-                existing = hass.data[DOMAIN].get("proactive_suggestions", [])
-
-                # Deduplicate against already-queued suggestions by content (#46)
-                existing_fps: set[str] = set()
-                for s in existing:
-                    auto_data = s.get("automation_data", {})
-                    if auto_data:
-                        existing_fps.add(suggestion_content_fingerprint(auto_data))
-                for s in suggestions:
-                    fp = suggestion_content_fingerprint(s.get("automation_data", {}))
-                    if fp not in existing_fps:
-                        existing.append(s)
-                        existing_fps.add(fp)
-
-                hass.data[DOMAIN]["proactive_suggestions"] = existing[-50:]
-                async_dispatcher_send(hass, SIGNAL_PROACTIVE_SUGGESTIONS)
+            _publish_proactive_suggestions(suggestions)
 
         pattern_engine.on_patterns_detected = _on_patterns_detected
+
+        # Per-user manual-action behavior analysis. Runs on its own schedule
+        # so it still feeds the review/approval pipeline when the legacy
+        # statistical pattern-suggestion gate is off. Suggestions stay pending
+        # in PatternStore until the user accepts or dismisses them.
+        from .manual_actions import ManualActionAnalyzer
+
+        manual_analyzer = ManualActionAnalyzer(hass, pattern_store, entry.options)
+        hass.data[DOMAIN][entry.entry_id]["manual_action_analyzer"] = manual_analyzer
+        _manual_scan_lock = asyncio.Lock()
+
+        async def _manual_action_cycle() -> None:
+            if _manual_scan_lock.locked():
+                return
+            async with _manual_scan_lock:
+                try:
+                    patterns = await manual_analyzer.async_scan()
+                    if not patterns:
+                        return
+                    suggestions = await suggestion_generator.generate_from_patterns(
+                        patterns, backfill=PATTERN_SUGGESTIONS_ENABLED
+                    )
+                    if suggestions:
+                        _publish_proactive_suggestions(suggestions)
+                        async_dispatcher_send(hass, SIGNAL_INSIGHTS_UPDATED)
+                except Exception:
+                    _LOGGER.exception("Manual-action behavior analysis failed")
+
+        @callback
+        def _manual_action_tick(_now: Any) -> None:
+            entry_data = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+            if entry_data is None:
+                return
+            entry_data["_manual_action_scan_task"] = hass.async_create_background_task(
+                _manual_action_cycle(), name="selora_ai_manual_action_scan"
+            )
+
+        @callback
+        def _fire_initial_manual_action_scan(_now: datetime) -> None:
+            entry_data = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+            if entry_data is None:
+                return
+            entry_data["unsub_manual_action_initial"] = None
+            _manual_action_tick(_now)
+
+        hass.data[DOMAIN][entry.entry_id]["unsub_manual_action_initial"] = async_call_later(
+            hass,
+            MANUAL_ACTION_INITIAL_DELAY_SECONDS,
+            _fire_initial_manual_action_scan,
+        )
+        hass.data[DOMAIN][entry.entry_id]["unsub_manual_action"] = async_track_time_interval(
+            hass,
+            _manual_action_tick,
+            timedelta(seconds=DEFAULT_MANUAL_ACTION_INTERVAL),
+        )
 
         enrichment_interval = entry.options.get(
             CONF_ENRICHMENT_INTERVAL, DEFAULT_ENRICHMENT_INTERVAL
@@ -7257,6 +7359,23 @@ _NO_RELOAD_OPTION_KEYS = frozenset(
         CONF_TELEMETRY_ENABLED,
         CONF_TELEMETRY_PROMPT_SEEN,
         CONF_NEXT_PROMPT_ENABLED,
+        CONF_BUDGET_ENABLED,
+        CONF_BUDGET_DAILY_USD,
+        CONF_BUDGET_MONTHLY_USD,
+        CONF_BUDGET_DAILY_TOKENS,
+        CONF_BUDGET_MONTHLY_TOKENS,
+        CONF_BUDGET_DAILY_MODE,
+        CONF_BUDGET_MONTHLY_MODE,
+        CONF_BUDGET_EXEMPT_LOCAL,
+        CONF_BUDGET_SOFT_PACING_SECONDS,
+        CONF_MANUAL_ACTION_ENABLED,
+        CONF_MANUAL_ACTION_LOOKBACK_DAYS,
+        CONF_MANUAL_ACTION_MIN_OCCURRENCES,
+        CONF_MANUAL_ACTION_INCLUDE_USERS,
+        CONF_MANUAL_ACTION_EXCLUDE_USERS,
+        CONF_MANUAL_ACTION_INCLUDE_DOMAINS,
+        CONF_MANUAL_ACTION_EXCLUDE_DOMAINS,
+        CONF_MANUAL_ACTION_EXCLUDE_ENTITIES,
     }
 )
 
@@ -7427,6 +7546,16 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unsub_enrichment = data.get("unsub_enrichment")
     if unsub_enrichment:
         unsub_enrichment()
+    for key in ("unsub_manual_action_initial", "unsub_manual_action"):
+        unsub = data.get(key)
+        if unsub:
+            unsub()
+            data[key] = None
+    manual_task = data.get("_manual_action_scan_task")
+    if manual_task and not manual_task.done():
+        manual_task.cancel()
+        with suppress(asyncio.CancelledError, Exception):
+            await manual_task
     pattern_store = data.get("pattern_store")
     if pattern_store:
         await pattern_store.flush()
@@ -7462,6 +7591,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data[DOMAIN].pop("proactive_suggestions", None)
     hass.data[DOMAIN].pop("latest_suggestions", None)
     hass.data[DOMAIN].pop("_mcp_suggestion_status", None)
+    hass.data[DOMAIN].pop("_budget_governor", None)
     hass.data[DOMAIN].pop("_conv_store", None)
     hass.data[DOMAIN].pop("_scene_store", None)
 

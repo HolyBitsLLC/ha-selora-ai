@@ -219,6 +219,34 @@ async def _handle_websocket_get_usage_totals(
     )
 
 
+@websocket_api.async_response
+@decorators.websocket_command(
+    {
+        vol.Required("type"): "selora_ai/usage/budget",
+    }
+)
+async def _handle_websocket_get_budget_state(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return the live LLM budget governor snapshot for the usage panel."""
+    if not _require_admin(connection, msg):
+        return
+
+    from ..budget import get_budget_governor  # noqa: PLC0415
+
+    governor = get_budget_governor(hass)
+    snapshot = governor.snapshot()
+    connection.send_result(
+        msg["id"],
+        {
+            "status": snapshot,
+            "config": governor.config.as_dict(),
+        },
+    )
+
+
 def async_register(hass: HomeAssistant) -> None:
     """Register the usage websocket commands."""
     from homeassistant.components import websocket_api
@@ -229,3 +257,4 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, _handle_websocket_get_pricing_defaults)
     websocket_api.async_register_command(hass, _handle_websocket_get_usage_breakdown)
     websocket_api.async_register_command(hass, _handle_websocket_get_usage_totals)
+    websocket_api.async_register_command(hass, _handle_websocket_get_budget_state)

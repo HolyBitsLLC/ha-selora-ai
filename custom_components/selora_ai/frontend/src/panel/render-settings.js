@@ -1,8 +1,21 @@
 import { html } from "lit";
 
+import { renderBudgetSettings } from "./budget-settings.js";
 import { renderFrigateSettings } from "./frigate-settings.js";
 import { renderIgnoreList } from "./render-ignore-list.js";
 import { textInput as _textInput } from "./settings-inputs.js";
+
+function _listText(value) {
+  if (Array.isArray(value)) return value.join(", ");
+  return value ? String(value) : "";
+}
+
+function _parseList(value) {
+  return String(value || "")
+    .split(/[,;\n]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
 
 // Find the LLM cost sensor and return today's spend, or null if either
 // the sensor isn't present or the value is non-numeric. Used to surface
@@ -1008,6 +1021,8 @@ export function renderSettings(host) {
           </button>
         </div>
 
+        ${renderBudgetSettings(host)}
+
         <div class="section-card settings-section">
           <div class="section-card-header">
             <h3>
@@ -1357,6 +1372,192 @@ export function renderSettings(host) {
                   )}
               ></ha-switch>
             </div>
+          </div>
+
+          <div class="service-group">
+            <div class="service-row">
+              <div class="service-label-group">
+                <label
+                  >${host._t(
+                    "settings_manual_action_label",
+                    "Manual-action behavior learning",
+                  )}</label
+                >
+                <span class="service-desc"
+                  >${host._t(
+                    "settings_manual_action_desc",
+                    "Learns per-user routines from manual app/UI actions (logbook context_user_id) and proposes automations for review. Automation/service users are excluded automatically.",
+                  )}</span
+                >
+              </div>
+              <ha-switch
+                .checked=${host._config.manual_action_analysis_enabled !== false}
+                @change=${(e) =>
+                  host._updateConfig(
+                    "manual_action_analysis_enabled",
+                    e.target.checked,
+                  )}
+              ></ha-switch>
+            </div>
+            ${
+              host._config.manual_action_analysis_enabled !== false
+                ? html`
+                    <div class="service-details">
+                      <div style="display:flex;gap:12px;flex-wrap:wrap;">
+                        <div
+                          class="form-group"
+                          style="width:140px;margin-bottom:0;"
+                        >
+                          <label
+                            >${host._t(
+                              "settings_manual_lookback_label",
+                              "Lookback (days)",
+                            )}</label
+                          >
+                          <input
+                            class="form-select"
+                            type="number"
+                            min="1"
+                            max="31"
+                            .value=${
+                              host._config.manual_action_lookback_days ?? 7
+                            }
+                            @input=${(e) =>
+                              host._updateConfig(
+                                "manual_action_lookback_days",
+                                parseInt(e.target.value, 10) || 7,
+                              )}
+                            style="width:100%;box-sizing:border-box;"
+                          />
+                        </div>
+                        <div
+                          class="form-group"
+                          style="width:160px;margin-bottom:0;"
+                        >
+                          <label
+                            >${host._t(
+                              "settings_manual_min_occurrences_label",
+                              "Min distinct days",
+                            )}</label
+                          >
+                          <input
+                            class="form-select"
+                            type="number"
+                            min="2"
+                            max="14"
+                            .value=${
+                              host._config.manual_action_min_occurrences ?? 3
+                            }
+                            @input=${(e) =>
+                              host._updateConfig(
+                                "manual_action_min_occurrences",
+                                parseInt(e.target.value, 10) || 3,
+                              )}
+                            style="width:100%;box-sizing:border-box;"
+                          />
+                        </div>
+                      </div>
+                      <div
+                        style="display:flex;gap:12px;flex-wrap:wrap;margin-top:12px;"
+                      >
+                        <div class="form-group" style="flex:1;min-width:200px;">
+                          ${_textInput({
+                            label: host._t(
+                              "settings_manual_include_users_label",
+                              "Only these users (optional, comma-separated)",
+                            ),
+                            value: _listText(
+                              host._config.manual_action_include_users,
+                            ),
+                            placeholder: "Alice, Bob",
+                            onchange: (e) =>
+                              host._updateConfig(
+                                "manual_action_include_users",
+                                _parseList(e.target.value),
+                              ),
+                          })}
+                        </div>
+                        <div class="form-group" style="flex:1;min-width:200px;">
+                          ${_textInput({
+                            label: host._t(
+                              "settings_manual_exclude_users_label",
+                              "Exclude users (names or ids)",
+                            ),
+                            value: _listText(
+                              host._config.manual_action_exclude_users,
+                            ),
+                            placeholder: "automation, service",
+                            onchange: (e) =>
+                              host._updateConfig(
+                                "manual_action_exclude_users",
+                                _parseList(e.target.value),
+                              ),
+                          })}
+                        </div>
+                      </div>
+                      <div
+                        style="display:flex;gap:12px;flex-wrap:wrap;margin-top:12px;"
+                      >
+                        <div class="form-group" style="flex:1;min-width:200px;">
+                          ${_textInput({
+                            label: host._t(
+                              "settings_manual_include_domains_label",
+                              "Only these domains (optional)",
+                            ),
+                            value: _listText(
+                              host._config.manual_action_include_domains,
+                            ),
+                            placeholder: "light, switch",
+                            onchange: (e) =>
+                              host._updateConfig(
+                                "manual_action_include_domains",
+                                _parseList(e.target.value),
+                              ),
+                          })}
+                        </div>
+                        <div class="form-group" style="flex:1;min-width:200px;">
+                          ${_textInput({
+                            label: host._t(
+                              "settings_manual_exclude_domains_label",
+                              "Exclude domains",
+                            ),
+                            value: _listText(
+                              host._config.manual_action_exclude_domains,
+                            ),
+                            placeholder: "lock",
+                            onchange: (e) =>
+                              host._updateConfig(
+                                "manual_action_exclude_domains",
+                                _parseList(e.target.value),
+                              ),
+                          })}
+                        </div>
+                      </div>
+                      <div class="form-group" style="margin-top:12px;">
+                        <label
+                          >${host._t(
+                            "settings_manual_exclude_entities_label",
+                            "Exclude entities (comma-separated entity IDs)",
+                          )}</label
+                        >
+                        <input
+                          class="form-select"
+                          .value=${_listText(
+                            host._config.manual_action_exclude_entities,
+                          )}
+                          placeholder="lock.front_door, switch.office"
+                          @change=${(e) =>
+                            host._updateConfig(
+                              "manual_action_exclude_entities",
+                              _parseList(e.target.value),
+                            )}
+                          style="width:100%;box-sizing:border-box;"
+                        />
+                      </div>
+                    </div>
+                  `
+                : ""
+            }
           </div>
 
           <div class="service-group">

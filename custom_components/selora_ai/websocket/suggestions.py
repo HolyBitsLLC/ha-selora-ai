@@ -150,6 +150,30 @@ async def _handle_websocket_generate_suggestions(
             except Exception:
                 _LOGGER.exception("On-demand pattern suggestion generation failed")
 
+        # 1b. Manual-action behavior learning runs even when the legacy
+        # statistical suggestion gate is off. Suggestions stay pending until
+        # reviewed in the normal approval UI.
+        manual_analyzer = runtime.get("manual_action_analyzer")
+        if manual_analyzer and suggestion_generator:
+            try:
+                async with asyncio.timeout(15):
+                    manual_patterns = await manual_analyzer.async_scan()
+                if manual_patterns:
+                    suggestions = await suggestion_generator.generate_from_patterns(
+                        manual_patterns,
+                        score_timeout=SUGGESTION_SCORING_TIMEOUT_INTERACTIVE,
+                        backfill=False,
+                    )
+                    if suggestions:
+                        existing = hass.data.get(DOMAIN, {}).get("proactive_suggestions", [])
+                        existing.extend(suggestions)
+                        hass.data[DOMAIN]["proactive_suggestions"] = existing[-50:]
+                        async_dispatcher_send(hass, SIGNAL_PROACTIVE_SUGGESTIONS)
+            except TimeoutError:
+                _LOGGER.warning("Manual-action scan timed out after 15s")
+            except Exception:
+                _LOGGER.exception("On-demand manual-action analysis failed")
+
         # 2. Run the LLM analysis with a shorter interactive timeout (30s)
         collector = runtime.get("collector")
         if collector:
@@ -446,6 +470,35 @@ async def _handle_websocket_trigger_pattern_scan(
         return
 
     new_patterns = await engine.scan()
+    runtime: dict[str, Any] | None = None
+    for key, val in domain_data.items():
+        if (
+            not key.startswith("_")
+            and isinstance(val, dict)
+            and "manual_action_analyzer" in val
+        ):
+            runtime = val
+            break
+    if runtime is not None:
+        manual_analyzer = runtime.get("manual_action_analyzer")
+        if manual_analyzer is not None:
+            try:
+                manual_patterns = await manual_analyzer.async_scan()
+                new_patterns.extend(manual_patterns)
+                generator = runtime.get("suggestion_generator")
+                if manual_patterns and generator is not None:
+                    suggestions = await generator.generate_from_patterns(
+                        manual_patterns,
+                        score_timeout=SUGGESTION_SCORING_TIMEOUT_INTERACTIVE,
+                        backfill=False,
+                    )
+                    if suggestions:
+                        existing = hass.data.get(DOMAIN, {}).get("proactive_suggestions", [])
+                        existing.extend(suggestions)
+                        hass.data[DOMAIN]["proactive_suggestions"] = existing[-50:]
+                        async_dispatcher_send(hass, SIGNAL_PROACTIVE_SUGGESTIONS)
+            except Exception:
+                _LOGGER.exception("Manual-action scan failed during pattern trigger")
     connection.send_result(
         msg["id"],
         {

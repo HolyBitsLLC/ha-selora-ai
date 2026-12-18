@@ -17,9 +17,12 @@ HOME_HEALTH_UNIQUE_ID = "selora_ai_hub_home_health"
 SIGNAL_DEVICES_UPDATED = f"{DOMAIN}_devices_updated"
 SIGNAL_ACTIVITY_LOG = f"{DOMAIN}_activity_log"
 SIGNAL_LLM_USAGE = f"{DOMAIN}_llm_usage"
+SIGNAL_BUDGET_STATE = f"{DOMAIN}_budget_state"
 
 # HA event fired for every LLM call, for audit / Logbook visibility.
 EVENT_LLM_USAGE = f"{DOMAIN}_llm_usage"
+# HA event fired when the LLM budget status changes (ok / soft / hard).
+EVENT_LLM_BUDGET_STATUS = f"{DOMAIN}_llm_budget_status"
 
 # HA event fired when an LLM backend returns 429 (rate limit / quota).
 # Payload: {"provider": str, "retry_after": int|None, "message": str}.
@@ -1055,6 +1058,43 @@ HOUSEHOLD_PROFILE_MAX_CHARS = 2000
 HOUSEHOLD_PROFILE_LOCAL_MAX_CHARS = 250
 
 
+# ── LLM Budget Governor ─────────────────────────────────────────────
+# All limits default to 0 / disabled so existing installs keep working until
+# the user opts in from Settings → LLM Budget. Costs are estimated with the
+# same pricing table / overrides as the usage sensors; token budgets cover
+# providers with no usable USD estimate (e.g. Selora Cloud credits).
+CONF_BUDGET_ENABLED = "budget_enabled"
+CONF_BUDGET_DAILY_USD = "budget_daily_usd"
+CONF_BUDGET_MONTHLY_USD = "budget_monthly_usd"
+CONF_BUDGET_DAILY_TOKENS = "budget_daily_tokens"
+CONF_BUDGET_MONTHLY_TOKENS = "budget_monthly_tokens"
+CONF_BUDGET_DAILY_MODE = "budget_daily_mode"
+CONF_BUDGET_MONTHLY_MODE = "budget_monthly_mode"
+CONF_BUDGET_EXEMPT_LOCAL = "budget_exempt_local"
+CONF_BUDGET_SOFT_PACING_SECONDS = "budget_soft_pacing_seconds"
+
+DEFAULT_BUDGET_ENABLED = False
+DEFAULT_BUDGET_DAILY_USD = 0.0
+DEFAULT_BUDGET_MONTHLY_USD = 0.0
+DEFAULT_BUDGET_DAILY_TOKENS = 0
+DEFAULT_BUDGET_MONTHLY_TOKENS = 0
+BUDGET_MODE_SOFT = "soft"
+BUDGET_MODE_HARD = "hard"
+BUDGET_MODES = (BUDGET_MODE_SOFT, BUDGET_MODE_HARD)
+DEFAULT_BUDGET_DAILY_MODE = BUDGET_MODE_SOFT
+DEFAULT_BUDGET_MONTHLY_MODE = BUDGET_MODE_HARD
+DEFAULT_BUDGET_EXEMPT_LOCAL = True
+DEFAULT_BUDGET_SOFT_PACING_SECONDS = 60
+MIN_BUDGET_SOFT_PACING_SECONDS = 5
+MAX_BUDGET_SOFT_PACING_SECONDS = 3600
+BUDGET_MAX_SOFT_BACKOFF_SECONDS = 3600
+BUDGET_STATUS_DISABLED = "disabled"
+BUDGET_STATUS_OK = "ok"
+BUDGET_STATUS_SOFT_LIMIT = "soft_limit"
+BUDGET_STATUS_HARD_LIMIT = "hard_limit"
+BUDGET_NOTIFICATION_ID = "selora_ai_llm_budget"
+
+
 # ── LLM Timeout ─────────────────────────────────────────────────────
 DEFAULT_LLM_TIMEOUT = 120  # seconds — per-request timeout for LLM calls
 # Heavier ceiling for the hourly home-analysis cycle. The full snapshot
@@ -1491,6 +1531,56 @@ PATTERN_STATUS_QUALITY_REJECTED = "quality_rejected"
 PATTERN_TYPE_TIME_BASED = "time_based"
 PATTERN_TYPE_CORRELATION = "correlation"
 PATTERN_TYPE_SEQUENCE = "sequence"
+# Per-user routines learned from manual UI/app/service actions attributed via
+# logbook/recorder context_user_id. These feed the existing suggestion store
+# and accept/dismiss flow; they never create automations on their own.
+PATTERN_TYPE_MANUAL_ROUTINE = "manual_routine"
+PATTERN_TYPE_MANUAL_SEQUENCE = "manual_sequence"
+
+# ── Manual-Action Behavior Learning ─────────────────────────────────
+# Config lives in entry.options and is editable in Settings → Behavior
+# learning (and via selora_ai/update_config). Every filter accepts a list of
+# strings; users may be matched by id, person name, or auth user name.
+CONF_MANUAL_ACTION_ENABLED = "manual_action_analysis_enabled"
+CONF_MANUAL_ACTION_LOOKBACK_DAYS = "manual_action_lookback_days"
+CONF_MANUAL_ACTION_MIN_OCCURRENCES = "manual_action_min_occurrences"
+CONF_MANUAL_ACTION_INCLUDE_USERS = "manual_action_include_users"
+CONF_MANUAL_ACTION_EXCLUDE_USERS = "manual_action_exclude_users"
+CONF_MANUAL_ACTION_INCLUDE_DOMAINS = "manual_action_include_domains"
+CONF_MANUAL_ACTION_EXCLUDE_DOMAINS = "manual_action_exclude_domains"
+CONF_MANUAL_ACTION_EXCLUDE_ENTITIES = "manual_action_exclude_entities"
+
+DEFAULT_MANUAL_ACTION_ENABLED = True
+DEFAULT_MANUAL_ACTION_LOOKBACK_DAYS = 7
+MIN_MANUAL_ACTION_LOOKBACK_DAYS = 1
+MAX_MANUAL_ACTION_LOOKBACK_DAYS = 31
+DEFAULT_MANUAL_ACTION_MIN_OCCURRENCES = 3
+MIN_MANUAL_ACTION_OCCURRENCES = 2
+MAX_MANUAL_ACTION_OCCURRENCES = 14
+DEFAULT_MANUAL_ACTION_INTERVAL = 3600
+MANUAL_ACTION_INITIAL_DELAY_SECONDS = 90
+MANUAL_ACTION_MAX_ACTIONS = 5000
+MANUAL_ACTION_WINDOW_MINUTES = 5
+MANUAL_ACTION_LIST_OPTION_MAX_ITEMS = 100
+# Domains whose manual state changes can map to an actionable automation.
+MANUAL_ACTION_DEFAULT_DOMAINS = (
+    "light",
+    "switch",
+    "fan",
+    "cover",
+    "climate",
+    "media_player",
+    "lock",
+    "vacuum",
+    "humidifier",
+    "water_heater",
+    "input_boolean",
+)
+# Auth user names treated as automation/service users even when an older HA
+# core does not flag them system_generated. Configurable via exclude users.
+MANUAL_ACTION_SERVICE_USER_NAMES = frozenset(
+    {"automation", "service", "system", "supervisor", "hassio", "hass.io"}
+)
 
 # Master off-switch for the proactive pattern-suggestion pipeline (detection →
 # generation → "improvement" cards). Disabled: pattern suggestions infer intent

@@ -12,6 +12,10 @@ from custom_components.selora_ai.const import DOMAIN, SIGNAL_INSIGHTS_UPDATED
 from custom_components.selora_ai.health_store import HealthStore
 from custom_components.selora_ai.sensor import (
     HomeHealthSensor,
+    LLMBudgetDailySpendSensor,
+    LLMBudgetDailyTokensSensor,
+    LLMBudgetMonthlySpendSensor,
+    LLMBudgetStatusSensor,
     _summarise_categories,
 )
 
@@ -167,3 +171,74 @@ async def test_home_health_sensor_refreshes_on_insights_signal(hass: HomeAssista
     assert sensor.native_value == 85
     assert sensor.async_write_ha_state.called
     await sensor.async_will_remove_from_hass()
+
+
+class _FakeGovernor:
+    def __init__(self, snapshot: dict) -> None:
+        self._snapshot = snapshot
+
+    def snapshot(self) -> dict:
+        return self._snapshot
+
+
+@pytest.mark.asyncio
+async def test_budget_sensors_mirror_governor_snapshot(hass: HomeAssistant) -> None:
+    snapshot = {
+        "enabled": True,
+        "configured": True,
+        "status": "soft_limit",
+        "daily": {
+            "usd": 1.25,
+            "tokens": 1200,
+            "usd_limit": 1.0,
+            "tokens_limit": 2000,
+            "usd_remaining": 0.0,
+            "tokens_remaining": 800,
+            "usd_percent": 125.0,
+            "tokens_percent": 60.0,
+            "mode": "soft",
+            "status": "soft_limit",
+            "reset_at": "2026-01-02T00:00:00+00:00",
+        },
+        "monthly": {
+            "usd": 2.0,
+            "tokens": 5000,
+            "usd_limit": 10.0,
+            "tokens_limit": None,
+            "usd_remaining": 8.0,
+            "tokens_remaining": None,
+            "usd_percent": 20.0,
+            "tokens_percent": None,
+            "mode": "hard",
+            "status": "ok",
+            "reset_at": "2026-02-01T00:00:00+00:00",
+        },
+        "exempt_local": True,
+        "soft_pacing_seconds": 60,
+        "backoff_seconds": 120,
+        "next_background_at": "2026-01-01T18:02:00+00:00",
+        "blocked_calls": 2,
+        "paced_calls": 1,
+        "last_provider": "anthropic",
+        "last_provider_local": False,
+    }
+    hass.data.setdefault(DOMAIN, {})["_budget_governor"] = _FakeGovernor(snapshot)
+
+    status = LLMBudgetStatusSensor(hass, None)
+    daily_spend = LLMBudgetDailySpendSensor(hass, None)
+    monthly_spend = LLMBudgetMonthlySpendSensor(hass, None)
+    daily_tokens = LLMBudgetDailyTokensSensor(hass, None)
+
+    assert status.native_value == "soft_limit"
+    assert daily_spend.native_value == pytest.approx(1.25)
+    assert monthly_spend.native_value == pytest.approx(2.0)
+    assert daily_tokens.native_value == 1200
+    attrs = daily_spend.extra_state_attributes
+    assert attrs["daily"]["usd_limit"] == 1.0
+    assert attrs["blocked_calls"] == 2
+    assert attrs["exempt_local"] is True
+
+    for sensor in (status, daily_spend, monthly_spend, daily_tokens):
+        sensor.async_write_ha_state = Mock()
+        await sensor.async_added_to_hass()
+        await sensor.async_will_remove_from_hass()

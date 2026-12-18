@@ -42,6 +42,8 @@ from .const import (
     PATTERN_SUGGESTION_FLOOR,
     PATTERN_SUGGESTION_MIN_SCORE,
     PATTERN_TYPE_CORRELATION,
+    PATTERN_TYPE_MANUAL_ROUTINE,
+    PATTERN_TYPE_MANUAL_SEQUENCE,
     PATTERN_TYPE_SEQUENCE,
     PATTERN_TYPE_TIME_BASED,
     SUGGESTION_SCORING_TIMEOUT,
@@ -98,6 +100,7 @@ class SuggestionGenerator:
         patterns: list[PatternDict],
         *,
         score_timeout: float = SUGGESTION_SCORING_TIMEOUT,
+        backfill: bool = True,
     ) -> list[SuggestionDict]:
         """Convert patterns into automation suggestions.
 
@@ -105,6 +108,9 @@ class SuggestionGenerator:
         tight wall-clock budget (the on-demand websocket path) pass a shorter
         value so the confidence-ranking fallback fires and its results are
         saved before their outer deadline cancels the whole coroutine.
+        ``backfill=False`` keeps this call scoped to the supplied patterns
+        (used by the manual-action pipeline so legacy statistical patterns
+        are not revived when the global suggestion gate is off).
 
         For each pattern above CONFIDENCE_MEDIUM:
         1. Skip if already has a pending suggestion
@@ -147,7 +153,8 @@ class SuggestionGenerator:
         # scan() only returns newly detected or reactivated patterns, so an active
         # pattern whose entities were transiently unavailable would never be retried
         # without this backfill.
-        patterns = await self._backfill_unsugested_patterns(patterns)
+        if backfill:
+            patterns = await self._backfill_unsugested_patterns(patterns)
 
         recently_dismissed: list[
             SuggestionDict
@@ -406,7 +413,20 @@ class SuggestionGenerator:
                 f"time:{entity_id}:{evidence.get('time_slot', '')}"
                 f":{evidence.get('target_state', '')}:{evidence.get('is_weekday')}"
             )
+        if ptype == PATTERN_TYPE_MANUAL_ROUTINE:
+            entity_id = (pattern.get("entity_ids") or [""])[0]
+            return (
+                f"manual_routine:{evidence.get('user_id', '')}:{entity_id}"
+                f":{evidence.get('time_slot', '')}:{evidence.get('target_state', '')}"
+            )
         trigger_entity = evidence.get("trigger_entity", "")
+        if ptype == PATTERN_TYPE_MANUAL_SEQUENCE:
+            return (
+                f"manual_sequence:{evidence.get('user_id', '')}:{trigger_entity}"
+                f":{evidence.get('trigger_state', '')}"
+                f":{evidence.get('response_entity', '')}"
+                f":{evidence.get('response_state', '')}"
+            )
         if ptype == PATTERN_TYPE_SEQUENCE:
             return (
                 f"sequence:{trigger_entity}"
@@ -694,6 +714,11 @@ class SuggestionGenerator:
                 _LOGGER.debug("Entity %s is %s", entity_id, state.state)
                 return False
 
+        # Manual-action patterns already carry their own recent logbook
+        # evidence; they should not be dropped just because PatternStore's
+        # shorter state-history ring buffer has not seen the entity yet.
+        if evidence.get("source") == "manual_action":
+            return True
         # Check trigger entity has recent activity within the retention window
         trigger_entity = evidence.get("trigger_entity", entity_ids[0])
         since = datetime.now(tz=UTC) - timedelta(days=PATTERN_HISTORY_RETENTION_DAYS)
@@ -712,9 +737,9 @@ class SuggestionGenerator:
     def _pattern_to_automation(self, pattern: PatternDict) -> AutomationDict | None:
         """Convert a pattern into a valid HA automation dict."""
         ptype = pattern["type"]
-        if ptype == PATTERN_TYPE_TIME_BASED:
+        if ptype in (PATTERN_TYPE_TIME_BASED, PATTERN_TYPE_MANUAL_ROUTINE):
             return self._time_pattern_to_automation(pattern)
-        if ptype == PATTERN_TYPE_CORRELATION:
+        if ptype in (PATTERN_TYPE_CORRELATION, PATTERN_TYPE_MANUAL_SEQUENCE):
             return self._correlation_to_automation(pattern)
         if ptype == PATTERN_TYPE_SEQUENCE:
             return self._sequence_to_automation(pattern)
@@ -895,6 +920,21 @@ class SuggestionGenerator:
             return (
                 f"Observed {count} times over {days} days "
                 f"at {evidence.get('time_slot', 'unknown time')}"
+            )
+        if ptype == PATTERN_TYPE_MANUAL_ROUTINE:
+            occ = evidence.get("occurrences", count)
+            user = evidence.get("user_name", "a household member")
+            return (
+                f"Observed {occ} manual actions by {user} over {days} days "
+                f"around {evidence.get('time_slot', 'unknown time')}"
+            )
+        if ptype == PATTERN_TYPE_MANUAL_SEQUENCE:
+            occ = evidence.get("occurrences", count)
+            user = evidence.get("user_name", "a household member")
+            delay = evidence.get("avg_delay_seconds", "?")
+            return (
+                f"Observed {occ} manual sequences by {user} over {days} days "
+                f"(avg delay: {delay}s)"
             )
         if ptype == PATTERN_TYPE_CORRELATION:
             co = evidence.get("co_occurrences", count)

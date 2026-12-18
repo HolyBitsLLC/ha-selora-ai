@@ -19,11 +19,23 @@ from .. import (
     _aigateway_view,
     _ensure_exclude_label,
     _find_llm,
+    _find_manual_action_analyzer,
     _mask_api_key,
     _require_admin,
     _resolve_chat_pipeline,
     _resolve_llm_entry,
     _resolve_llm_provider,
+)
+from ..budget import (
+    BUDGET_OPTION_KEYS,
+    budget_config_from_options,
+    get_budget_governor,
+    sanitize_budget_updates,
+)
+from ..manual_actions import (
+    MANUAL_ACTION_OPTION_KEYS,
+    manual_action_config_from_options,
+    sanitize_manual_action_updates,
 )
 from ..const import (
     AUTOMATION_STALE_DAYS,
@@ -276,6 +288,9 @@ async def _handle_websocket_get_config(
             "aigateway_user_email": aigw["user_email"],
             # LLM pricing overrides — shape: {provider: {model: [in_per_mtok, out_per_mtok]}}
             "llm_pricing_overrides": config_data.get(CONF_LLM_PRICING_OVERRIDES, {}),
+            # LLM budget governor + manual-action behavior learning options
+            **budget_config_from_options(config_data).as_dict(),
+            **manual_action_config_from_options(config_data).as_dict(),
             # Household profile — free-form "soul/memory" injected into prompts
             "household_profile": config_data.get(CONF_HOUSEHOLD_PROFILE, DEFAULT_HOUSEHOLD_PROFILE),
             # Provider-aware: the low-context local model truncates the profile far
@@ -388,6 +403,8 @@ async def _handle_websocket_update_config(
         CONF_HOUSEHOLD_PROFILE,
         "pattern_detection_enabled",  # frontend key (see get_config)
         CONF_NEXT_PROMPT_ENABLED,
+        *BUDGET_OPTION_KEYS,
+        *MANUAL_ACTION_OPTION_KEYS,
     }
     unknown_keys = [k for k in new_options if k not in allowed_option_keys]
     if unknown_keys:
@@ -396,6 +413,19 @@ async def _handle_websocket_update_config(
         )
         for k in unknown_keys:
             new_options.pop(k, None)
+
+    # Normalize the budget and behavior-learning surfaces before persistence
+    # so malformed values can't reach the governor/timers.
+    budget_updates = {
+        k: new_options[k] for k in BUDGET_OPTION_KEYS if k in new_options
+    }
+    if budget_updates:
+        new_options.update(sanitize_budget_updates(budget_updates))
+    manual_updates = {
+        k: new_options[k] for k in MANUAL_ACTION_OPTION_KEYS if k in new_options
+    }
+    if manual_updates:
+        new_options.update(sanitize_manual_action_updates(manual_updates))
 
     # A bool or nothing: an absent key is what lets the provider decide.
     if not isinstance(new_options.get(CONF_NEXT_PROMPT_ENABLED, False), bool):
@@ -465,6 +495,8 @@ async def _handle_websocket_update_config(
         CONF_TELEMETRY_ENABLED,
         CONF_HOUSEHOLD_PROFILE,
         CONF_NEXT_PROMPT_ENABLED,
+        *BUDGET_OPTION_KEYS,
+        *MANUAL_ACTION_OPTION_KEYS,
     }
 
     # Check if any backend-relevant keys actually changed
@@ -482,8 +514,9 @@ async def _handle_websocket_update_config(
                 break
 
     # Update the entry
+    merged_options = {**entry.options, **new_options}
     hass.config_entries.async_update_entry(
-        entry, data={**entry.data, **new_data}, options={**entry.options, **new_options}
+        entry, data={**entry.data, **new_data}, options=merged_options
     )
 
     # Apply hot-reloadable option changes directly to the running client.
@@ -494,6 +527,15 @@ async def _handle_websocket_update_config(
                 llm.set_pricing_overrides(new_options[CONF_LLM_PRICING_OVERRIDES] or {})
             if CONF_HOUSEHOLD_PROFILE in new_options and hasattr(llm, "set_household_profile"):
                 llm.set_household_profile(new_options[CONF_HOUSEHOLD_PROFILE])
+    if any(k in new_options for k in BUDGET_OPTION_KEYS):
+        try:
+            await get_budget_governor(hass).async_reconfigure(merged_options)
+        except Exception:  # noqa: BLE001 — live update must not fail the save
+            _LOGGER.exception("Failed to apply updated LLM budget options")
+    if any(k in new_options for k in MANUAL_ACTION_OPTION_KEYS):
+        analyzer = _find_manual_action_analyzer(hass)
+        if analyzer is not None:
+            analyzer.set_options(merged_options)
 
     # Send result BEFORE reload so the frontend gets a response
     connection.send_result(msg["id"], {"status": "success"})
