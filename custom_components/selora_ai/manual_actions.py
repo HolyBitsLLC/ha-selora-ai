@@ -205,9 +205,7 @@ def manual_action_config_from_options(options: Mapping[str, Any] | None) -> Manu
     """Build a normalized config from config-entry options."""
     opts = options or {}
     return ManualActionConfig(
-        enabled=_coerce_bool(
-            opts.get(CONF_MANUAL_ACTION_ENABLED), DEFAULT_MANUAL_ACTION_ENABLED
-        ),
+        enabled=_coerce_bool(opts.get(CONF_MANUAL_ACTION_ENABLED), DEFAULT_MANUAL_ACTION_ENABLED),
         lookback_days=_coerce_int(
             opts.get(CONF_MANUAL_ACTION_LOOKBACK_DAYS),
             DEFAULT_MANUAL_ACTION_LOOKBACK_DAYS,
@@ -220,12 +218,8 @@ def manual_action_config_from_options(options: Mapping[str, Any] | None) -> Manu
             MIN_MANUAL_ACTION_OCCURRENCES,
             MAX_MANUAL_ACTION_OCCURRENCES,
         ),
-        include_users=tuple(
-            _coerce_list(opts.get(CONF_MANUAL_ACTION_INCLUDE_USERS), kind="user")
-        ),
-        exclude_users=tuple(
-            _coerce_list(opts.get(CONF_MANUAL_ACTION_EXCLUDE_USERS), kind="user")
-        ),
+        include_users=tuple(_coerce_list(opts.get(CONF_MANUAL_ACTION_INCLUDE_USERS), kind="user")),
+        exclude_users=tuple(_coerce_list(opts.get(CONF_MANUAL_ACTION_EXCLUDE_USERS), kind="user")),
         include_domains=tuple(
             _coerce_list(opts.get(CONF_MANUAL_ACTION_INCLUDE_DOMAINS), kind="domain")
         ),
@@ -298,9 +292,7 @@ def _user_is_excluded(info: ManualUser, config: ManualActionConfig) -> bool:
         return True
     if config.exclude_users and _user_matches(config.exclude_users, info):
         return True
-    if config.include_users and not _user_matches(config.include_users, info):
-        return True
-    return False
+    return bool(config.include_users and not _user_matches(config.include_users, info))
 
 
 def _parse_when(value: Any) -> datetime | None:
@@ -338,9 +330,7 @@ def _is_manual_context(row: Mapping[str, Any]) -> bool:
         return False
     # A context entity/state means the change was caused by another entity's
     # state or an automation/script row, not a direct user service call.
-    if row.get("context_entity_id") or row.get("context_state") is not None:
-        return False
-    return True
+    return not (row.get("context_entity_id") or row.get("context_state") is not None)
 
 
 def extract_manual_actions(
@@ -353,7 +343,9 @@ def extract_manual_actions(
     existing_entities: Iterable[str] | None = None,
 ) -> list[ManualAction]:
     """Turn raw logbook/recorder rows into user-attributed manual actions."""
-    domains = set(allowed_domains) if allowed_domains is not None else allowed_manual_domains(config)
+    domains = (
+        set(allowed_domains) if allowed_domains is not None else allowed_manual_domains(config)
+    )
     ignored = set(ignored_entities)
     exclude_entities = set(config.exclude_entities)
     existing = set(existing_entities) if existing_entities is not None else None
@@ -430,9 +422,7 @@ def _sequence_confidence(distinct_days: int, window_days: int) -> float:
     return round(min(0.95, 0.58 + 0.07 * distinct_days + 0.15 * consistency), 2)
 
 
-def _routine_description(
-    entity_name: str, state: str, time_slot: str, user_name: str
-) -> str:
+def _routine_description(entity_name: str, state: str, time_slot: str, user_name: str) -> str:
     if state in {"on", "off", "open", "closed", "locked", "unlocked"}:
         action = f"turned {state}"
     else:
@@ -481,9 +471,7 @@ def analyze_manual_actions(
                 "pattern_id": None,
                 "type": PATTERN_TYPE_MANUAL_ROUTINE,
                 "entity_ids": [entity_id],
-                "description": _routine_description(
-                    entity_name, state, time_slot, user_name
-                ),
+                "description": _routine_description(entity_name, state, time_slot, user_name),
                 "evidence": {
                     "_signature": signature,
                     "source": "manual_action",
@@ -495,9 +483,7 @@ def analyze_manual_actions(
                     "action_count": len(bucket),
                     "occurrences": distinct_days,
                     "total_days": window_days,
-                    "timestamps": [
-                        a.when.isoformat() for a in bucket[-5:]
-                    ],
+                    "timestamps": [a.when.isoformat() for a in bucket[-5:]],
                 },
                 "confidence": _routine_confidence(distinct_days, window_days),
             }
@@ -536,9 +522,13 @@ def analyze_manual_actions(
                 if len(episodes) > 200:
                     del episodes[: len(episodes) - 200]
 
-    for (user_id, trigger_entity, trigger_state, response_entity, response_state), episodes in (
-        sequence_episodes.items()
-    ):
+    for (
+        user_id,
+        trigger_entity,
+        trigger_state,
+        response_entity,
+        response_state,
+    ), episodes in sequence_episodes.items():
         distinct_days = len({trigger.when.date() for trigger, _, _ in episodes})
         if distinct_days < min_days:
             continue
@@ -574,9 +564,7 @@ def analyze_manual_actions(
                     "occurrences": distinct_days,
                     "total_days": window_days,
                     "window_minutes": max(1, int(window_minutes)),
-                    "timestamps": [
-                        trigger.when.isoformat() for trigger, _, _ in episodes[-5:]
-                    ],
+                    "timestamps": [trigger.when.isoformat() for trigger, _, _ in episodes[-5:]],
                 },
                 "confidence": _sequence_confidence(distinct_days, window_days),
             }
@@ -675,9 +663,7 @@ async def _read_logbook_rows(
             timestamp=True,
             include_entity_name=True,
         )
-        batch = await instance.async_add_executor_job(
-            processor.get_events, cursor, window_end
-        )
+        batch = await instance.async_add_executor_job(processor.get_events, cursor, window_end)
         rows.extend(batch)
         cursor = window_end
     return rows[:max_rows]
@@ -806,9 +792,7 @@ class ManualActionAnalyzer:
         end = dt_util.utcnow()
         max_rows = MANUAL_ACTION_MAX_ACTIONS * 2
         try:
-            rows = await _read_raw_rows(
-                self._hass, entity_ids, start, end, max_rows
-            )
+            rows = await _read_raw_rows(self._hass, entity_ids, start, end, max_rows)
         except Exception:  # noqa: BLE001 — recorder/logbook optional at runtime
             _LOGGER.debug("Manual-action history read failed", exc_info=True)
             return []

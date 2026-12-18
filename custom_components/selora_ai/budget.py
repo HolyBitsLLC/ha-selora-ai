@@ -37,7 +37,6 @@ from homeassistant.util import dt as dt_util
 from .const import (
     BUDGET_MAX_SOFT_BACKOFF_SECONDS,
     BUDGET_MODE_HARD,
-    BUDGET_MODE_SOFT,
     BUDGET_MODES,
     BUDGET_NOTIFICATION_ID,
     BUDGET_STATUS_DISABLED,
@@ -77,9 +76,7 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 # Providers that run locally and spend no cloud budget.
-LOCAL_LLM_PROVIDERS: frozenset[str] = frozenset(
-    {LLM_PROVIDER_OLLAMA, LLM_PROVIDER_SELORA_LOCAL}
-)
+LOCAL_LLM_PROVIDERS: frozenset[str] = frozenset({LLM_PROVIDER_OLLAMA, LLM_PROVIDER_SELORA_LOCAL})
 
 # Request kinds that are user-facing and therefore not paced by a soft limit.
 # Everything else (scheduled suggestions, titles, next-prompt, "raw" helper
@@ -201,9 +198,7 @@ def budget_config_from_options(options: Mapping[str, Any] | None) -> BudgetConfi
     return BudgetConfig(
         enabled=_coerce_bool(opts.get(CONF_BUDGET_ENABLED), DEFAULT_BUDGET_ENABLED),
         daily_usd=_coerce_money(opts.get(CONF_BUDGET_DAILY_USD), DEFAULT_BUDGET_DAILY_USD),
-        monthly_usd=_coerce_money(
-            opts.get(CONF_BUDGET_MONTHLY_USD), DEFAULT_BUDGET_MONTHLY_USD
-        ),
+        monthly_usd=_coerce_money(opts.get(CONF_BUDGET_MONTHLY_USD), DEFAULT_BUDGET_MONTHLY_USD),
         daily_tokens=_coerce_tokens(
             opts.get(CONF_BUDGET_DAILY_TOKENS), DEFAULT_BUDGET_DAILY_TOKENS
         ),
@@ -211,12 +206,8 @@ def budget_config_from_options(options: Mapping[str, Any] | None) -> BudgetConfi
             opts.get(CONF_BUDGET_MONTHLY_TOKENS), DEFAULT_BUDGET_MONTHLY_TOKENS
         ),
         daily_mode=_coerce_mode(opts.get(CONF_BUDGET_DAILY_MODE), DEFAULT_BUDGET_DAILY_MODE),
-        monthly_mode=_coerce_mode(
-            opts.get(CONF_BUDGET_MONTHLY_MODE), DEFAULT_BUDGET_MONTHLY_MODE
-        ),
-        exempt_local=_coerce_bool(
-            opts.get(CONF_BUDGET_EXEMPT_LOCAL), DEFAULT_BUDGET_EXEMPT_LOCAL
-        ),
+        monthly_mode=_coerce_mode(opts.get(CONF_BUDGET_MONTHLY_MODE), DEFAULT_BUDGET_MONTHLY_MODE),
+        exempt_local=_coerce_bool(opts.get(CONF_BUDGET_EXEMPT_LOCAL), DEFAULT_BUDGET_EXEMPT_LOCAL),
         soft_pacing_seconds=_coerce_pacing(
             opts.get(CONF_BUDGET_SOFT_PACING_SECONDS),
             DEFAULT_BUDGET_SOFT_PACING_SECONDS,
@@ -232,21 +223,13 @@ def sanitize_budget_updates(updates: Mapping[str, Any]) -> dict[str, Any]:
             updates[CONF_BUDGET_ENABLED], DEFAULT_BUDGET_ENABLED
         )
     if CONF_BUDGET_DAILY_USD in updates:
-        out[CONF_BUDGET_DAILY_USD] = _coerce_money(
-            updates[CONF_BUDGET_DAILY_USD], 0.0
-        )
+        out[CONF_BUDGET_DAILY_USD] = _coerce_money(updates[CONF_BUDGET_DAILY_USD], 0.0)
     if CONF_BUDGET_MONTHLY_USD in updates:
-        out[CONF_BUDGET_MONTHLY_USD] = _coerce_money(
-            updates[CONF_BUDGET_MONTHLY_USD], 0.0
-        )
+        out[CONF_BUDGET_MONTHLY_USD] = _coerce_money(updates[CONF_BUDGET_MONTHLY_USD], 0.0)
     if CONF_BUDGET_DAILY_TOKENS in updates:
-        out[CONF_BUDGET_DAILY_TOKENS] = _coerce_tokens(
-            updates[CONF_BUDGET_DAILY_TOKENS], 0
-        )
+        out[CONF_BUDGET_DAILY_TOKENS] = _coerce_tokens(updates[CONF_BUDGET_DAILY_TOKENS], 0)
     if CONF_BUDGET_MONTHLY_TOKENS in updates:
-        out[CONF_BUDGET_MONTHLY_TOKENS] = _coerce_tokens(
-            updates[CONF_BUDGET_MONTHLY_TOKENS], 0
-        )
+        out[CONF_BUDGET_MONTHLY_TOKENS] = _coerce_tokens(updates[CONF_BUDGET_MONTHLY_TOKENS], 0)
     if CONF_BUDGET_DAILY_MODE in updates:
         out[CONF_BUDGET_DAILY_MODE] = _coerce_mode(
             updates[CONF_BUDGET_DAILY_MODE], DEFAULT_BUDGET_DAILY_MODE
@@ -288,9 +271,7 @@ def _period_status(
     tokens_limit: int,
     mode: str,
 ) -> str:
-    exceeded = (usd_limit > 0 and usd >= usd_limit) or (
-        tokens_limit > 0 and tokens >= tokens_limit
-    )
+    exceeded = (usd_limit > 0 and usd >= usd_limit) or (tokens_limit > 0 and tokens >= tokens_limit)
     if not exceeded:
         return BUDGET_STATUS_OK
     return BUDGET_STATUS_HARD_LIMIT if mode == BUDGET_MODE_HARD else BUDGET_STATUS_SOFT_LIMIT
@@ -380,13 +361,9 @@ class BudgetGovernor:
         self._period_day = now.strftime(_DAY_KEY_FORMAT)
         self._period_month = now.strftime(_MONTH_KEY_FORMAT)
         self._daily_usd = float(today.get("cost_usd", 0.0) or 0.0)
-        self._daily_tokens = int(today.get("input", 0) or 0) + int(
-            today.get("output", 0) or 0
-        )
+        self._daily_tokens = int(today.get("input", 0) or 0) + int(today.get("output", 0) or 0)
         self._monthly_usd = float(month.get("cost_usd", 0.0) or 0.0)
-        self._monthly_tokens = int(month.get("input", 0) or 0) + int(
-            month.get("output", 0) or 0
-        )
+        self._monthly_tokens = int(month.get("input", 0) or 0) + int(month.get("output", 0) or 0)
         self._loaded = True
         pending = self._pending_events
         self._pending_events = []
@@ -437,9 +414,7 @@ class BudgetGovernor:
         day_key = local_time.strftime(_DAY_KEY_FORMAT)
         month_key = local_time.strftime(_MONTH_KEY_FORMAT)
         cost = float(event.get("cost_usd", 0.0) or 0.0)
-        tokens = int(event.get("input_tokens", 0) or 0) + int(
-            event.get("output_tokens", 0) or 0
-        )
+        tokens = int(event.get("input_tokens", 0) or 0) + int(event.get("output_tokens", 0) or 0)
         now = dt_util.now()
         current_day = now.strftime(_DAY_KEY_FORMAT)
         current_month = now.strftime(_MONTH_KEY_FORMAT)
@@ -499,18 +474,10 @@ class BudgetGovernor:
             "usd_limit": round(usd_limit, 6) if usd_limit > 0 else None,
             "tokens_limit": int(tokens_limit) if tokens_limit > 0 else None,
             "usd_remaining": round(max(0.0, usd_limit - usd), 6) if usd_limit > 0 else None,
-            "tokens_remaining": (
-                int(max(0, tokens_limit - tokens)) if tokens_limit > 0 else None
-            ),
-            "usd_percent": (
-                round((usd / usd_limit) * 100.0, 1)
-                if usd_limit > 0
-                else None
-            ),
+            "tokens_remaining": (int(max(0, tokens_limit - tokens)) if tokens_limit > 0 else None),
+            "usd_percent": (round((usd / usd_limit) * 100.0, 1) if usd_limit > 0 else None),
             "tokens_percent": (
-                round((tokens / tokens_limit) * 100.0, 1)
-                if tokens_limit > 0
-                else None
+                round((tokens / tokens_limit) * 100.0, 1) if tokens_limit > 0 else None
             ),
             "mode": mode,
             "status": status,
@@ -589,7 +556,7 @@ class BudgetGovernor:
             )
         snapshot = self.snapshot()
         status = snapshot["status"]
-        if status == BUDGET_STATUS_DISABLED or status == BUDGET_STATUS_OK:
+        if status in (BUDGET_STATUS_DISABLED, BUDGET_STATUS_OK):
             self._reset_pacing_if_not_soft(status)
             return BudgetDecision(allowed=True, status=status)
         if status == BUDGET_STATUS_HARD_LIMIT:
@@ -607,9 +574,7 @@ class BudgetGovernor:
         normalized_kind = (kind or "raw").strip().lower()
         if normalized_kind in INTERACTIVE_LLM_KINDS:
             self._reset_pacing_if_not_soft(status)
-            self._pacing_next_allowed = dt_util.utcnow() + timedelta(
-                seconds=self._backoff_seconds
-            )
+            self._pacing_next_allowed = dt_util.utcnow() + timedelta(seconds=self._backoff_seconds)
             return BudgetDecision(
                 allowed=True,
                 status=status,
@@ -617,9 +582,7 @@ class BudgetGovernor:
             )
         now = dt_util.utcnow()
         if self._pacing_next_allowed is not None and now < self._pacing_next_allowed:
-            retry_after = max(
-                1, math.ceil((self._pacing_next_allowed - now).total_seconds())
-            )
+            retry_after = max(1, math.ceil((self._pacing_next_allowed - now).total_seconds()))
             self._blocked_calls += 1
             decision = BudgetDecision(
                 allowed=False,
@@ -658,15 +621,13 @@ class BudgetGovernor:
                 continue
             if period.get("usd_limit") is not None and "usd" in (period.get("exceeded") or []):
                 parts.append(
-                    f"{label.lower()} spend ${period['usd']:.2f} / "
-                    f"${period['usd_limit']:.2f}"
+                    f"{label.lower()} spend ${period['usd']:.2f} / ${period['usd_limit']:.2f}"
                 )
             if period.get("tokens_limit") is not None and "tokens" in (
                 period.get("exceeded") or []
             ):
                 parts.append(
-                    f"{label.lower()} tokens {period['tokens']:,} / "
-                    f"{period['tokens_limit']:,}"
+                    f"{label.lower()} tokens {period['tokens']:,} / {period['tokens_limit']:,}"
                 )
         detail = "; ".join(parts) or "configured limit reached"
         if hard:
@@ -716,9 +677,7 @@ class BudgetGovernor:
                 ):
                     return
                 title = "Selora AI: LLM budget limit reached"
-                message = self._limit_message(
-                    snapshot, hard=status == BUDGET_STATUS_HARD_LIMIT
-                )
+                message = self._limit_message(snapshot, hard=status == BUDGET_STATUS_HARD_LIMIT)
                 reset = (snapshot.get("daily") or {}).get("reset_at")
                 if reset:
                     message += f" Daily budget resets at {reset}."
@@ -728,9 +687,7 @@ class BudgetGovernor:
                 if inspect.isawaitable(result):
                     self._hass.async_create_task(result)
             elif previous in (BUDGET_STATUS_SOFT_LIMIT, BUDGET_STATUS_HARD_LIMIT):
-                result = persistent_notification.async_dismiss(
-                    self._hass, BUDGET_NOTIFICATION_ID
-                )
+                result = persistent_notification.async_dismiss(self._hass, BUDGET_NOTIFICATION_ID)
                 if inspect.isawaitable(result):
                     self._hass.async_create_task(result)
         except Exception:  # noqa: BLE001 — warning must never break LLM calls

@@ -34,6 +34,7 @@ from homeassistant.helpers.entity import Entity, EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_track_time_interval
 
+from .budget import get_budget_governor
 from .const import (
     AUTOMATION_ID_PREFIX,
     DOMAIN,
@@ -46,7 +47,6 @@ from .const import (
     SIGNAL_INSIGHTS_UPDATED,
     SIGNAL_LLM_USAGE,
 )
-from .budget import get_budget_governor
 from .health_events import NOTIFY_CHECKS, async_confirmed_issues
 from .helpers import device_entries
 
@@ -697,12 +697,8 @@ class _LLMBudgetBaseSensor(SensorEntity):
             self._snapshot = get_budget_governor(self.hass).snapshot()
             self.async_write_ha_state()
 
-        self._unsub_signal = async_dispatcher_connect(
-            self.hass, SIGNAL_BUDGET_STATE, _on_state
-        )
-        self._unsub_timer = async_track_time_interval(
-            self.hass, _on_tick, _UPDATE_INTERVAL
-        )
+        self._unsub_signal = async_dispatcher_connect(self.hass, SIGNAL_BUDGET_STATE, _on_state)
+        self._unsub_timer = async_track_time_interval(self.hass, _on_tick, _UPDATE_INTERVAL)
 
     async def async_will_remove_from_hass(self) -> None:
         if self._unsub_signal:

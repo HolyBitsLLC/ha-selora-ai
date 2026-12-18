@@ -1754,7 +1754,7 @@ export function renderSettings(host) {
           style="text-align:center;font-size:11px;opacity:0.35;margin-top:24px;"
         >
           <a
-            href="https://github.com/SeloraHomes/ha-selora-ai/releases/tag/v${__SELORA_VERSION__}"
+            href="https://github.com/HolyBitsLLC/ha-selora-ai/releases/tag/v${__SELORA_VERSION__}"
             target="_blank"
             rel="noopener noreferrer"
             style="color:inherit;text-decoration:none;"

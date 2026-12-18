@@ -933,8 +933,7 @@ class SuggestionGenerator:
             user = evidence.get("user_name", "a household member")
             delay = evidence.get("avg_delay_seconds", "?")
             return (
-                f"Observed {occ} manual sequences by {user} over {days} days "
-                f"(avg delay: {delay}s)"
+                f"Observed {occ} manual sequences by {user} over {days} days (avg delay: {delay}s)"
             )
         if ptype == PATTERN_TYPE_CORRELATION:
             co = evidence.get("co_occurrences", count)

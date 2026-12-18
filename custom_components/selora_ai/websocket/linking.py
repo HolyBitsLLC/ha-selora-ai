@@ -32,11 +32,6 @@ from ..budget import (
     get_budget_governor,
     sanitize_budget_updates,
 )
-from ..manual_actions import (
-    MANUAL_ACTION_OPTION_KEYS,
-    manual_action_config_from_options,
-    sanitize_manual_action_updates,
-)
 from ..const import (
     AUTOMATION_STALE_DAYS,
     CONF_AIGATEWAY_ACCESS_TOKEN,
@@ -130,6 +125,11 @@ from ..const import (
 )
 from ..frigate.client import normalize_frigate_url
 from ..helpers import sanitize_household_profile
+from ..manual_actions import (
+    MANUAL_ACTION_OPTION_KEYS,
+    manual_action_config_from_options,
+    sanitize_manual_action_updates,
+)
 from ..next_prompt import next_prompt_available, next_prompt_enabled
 
 if TYPE_CHECKING:
@@ -416,14 +416,10 @@ async def _handle_websocket_update_config(
 
     # Normalize the budget and behavior-learning surfaces before persistence
     # so malformed values can't reach the governor/timers.
-    budget_updates = {
-        k: new_options[k] for k in BUDGET_OPTION_KEYS if k in new_options
-    }
+    budget_updates = {k: new_options[k] for k in BUDGET_OPTION_KEYS if k in new_options}
     if budget_updates:
         new_options.update(sanitize_budget_updates(budget_updates))
-    manual_updates = {
-        k: new_options[k] for k in MANUAL_ACTION_OPTION_KEYS if k in new_options
-    }
+    manual_updates = {k: new_options[k] for k in MANUAL_ACTION_OPTION_KEYS if k in new_options}
     if manual_updates:
         new_options.update(sanitize_manual_action_updates(manual_updates))
 

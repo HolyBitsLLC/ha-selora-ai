@@ -1,6 +1,13 @@
-# Selora AI
+# Selora AI — HolyBits fork
 
 An AI assistant for Home Assistant that knows your home. Ask it to do things, ask it how things are, or have it build the automations, scenes and dashboards you'd otherwise write by hand. It runs on a model of your choice, including our own model that runs entirely on your network.
+
+> **HolyBitsLLC fork of [SeloraHomes/ha-selora-ai](https://github.com/SeloraHomes/ha-selora-ai)** (MIT, original copyright preserved). This fork keeps the `selora_ai` integration domain and config entries compatible and adds:
+>
+> - **LLM budget governor** — configurable daily/monthly USD and token budgets with soft (warn + pace background work with exponential backoff) or hard (block cloud calls) enforcement, local-provider exemption (Ollama / Selora AI Local are not counted or blocked), live budget sensors, persistent notifications, and Settings/Usage panel visibility.
+> - **Per-user manual-action behavior learning** — mines real user-attributed manual actions from the logbook/recorder (`context_user_id`), automatically excludes automation/script/scene/system users and configurable user/domain/entity filters, and feeds detected per-user routines and sequences into the existing review-only suggestion/approval pipeline.
+>
+> Automations remain review-only until accepted; versions and the existing accept/decline/dismiss flow are unchanged.
 
 [![Release](https://img.shields.io/github/v/release/SeloraHomes/ha-selora-ai?label=release)](https://github.com/SeloraHomes/ha-selora-ai/releases)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2025.1%2B-41BDF5?logo=homeassistant&logoColor=white)](https://www.home-assistant.io/)
@@ -26,9 +33,35 @@ An AI assistant for Home Assistant that knows your home. Ask it to do things, as
 
 New automations and scenes wait for your accept, and anything destructive asks first.
 
+## Fork additions
+
+### LLM budget governor
+
+Configure **Settings → LLM Budget** (or the `budget_*` options in the config entry / `selora_ai/update_config`):
+
+- `budget_enabled` — turn enforcement on (off by default; usage tracking still works).
+- `budget_daily_usd` / `budget_monthly_usd` — estimated cloud spend caps (`0` = unlimited).
+- `budget_daily_tokens` / `budget_monthly_tokens` — input + output token caps (`0` = unlimited).
+- `budget_daily_mode` / `budget_monthly_mode` — `soft` (warn + pace background calls, doubling up to 1 h) or `hard` (block non-exempt cloud calls until the period resets).
+- `budget_exempt_local` — default `true`; local providers keep working and are excluded from budget totals.
+- `budget_soft_pacing_seconds` — base background-call spacing under a soft limit.
+
+Preflight checks run inside `LLMClient` before every cloud request. The panel's **Usage** tab shows a live Budget card with daily/monthly progress, status, pacing/blocked counts and reset times. Sensors on the Selora AI hub device: `LLM Budget Status`, `LLM Daily Spend`, `LLM Monthly Spend`, `LLM Daily Tokens`, `LLM Monthly Tokens`. Status changes also raise a persistent notification.
+
+### Manual-action behavior learning
+
+Configure **Settings → Advanced settings → Manual-action behavior learning** (or `manual_action_*` options):
+
+- `manual_action_analysis_enabled` — on by default when pattern detection is on.
+- `manual_action_lookback_days` / `manual_action_min_occurrences` — scan window (1–31 days) and minimum distinct days to form a habit.
+- `manual_action_include_users` / `manual_action_exclude_users` — optional user allow/deny lists matched by user id, person name, or auth user name. System-generated auth users and automation/script/scene contexts are always excluded.
+- `manual_action_include_domains` / `manual_action_exclude_domains` / `manual_action_exclude_entities` — domain/entity filters (the Selora exclude label is honored too).
+
+The analyzer reads the logbook (`context_user_id` attribution) with a recorder-history fallback, detects per-user time-of-day routines and same-user action sequences, stores them as `manual_routine` / `manual_sequence` patterns, and generates ordinary pending suggestions through `SuggestionGenerator`. Nothing is automated until accepted via the existing review flow.
+
 ## Getting started
 
-1. **Install** through HACS with the button above, or unzip `selora_ai.zip` from the [latest release](https://github.com/SeloraHomes/ha-selora-ai/releases/latest) into `config/custom_components/selora_ai/`. Restart Home Assistant.
+1. **Install** through HACS as a custom Marketplace repository (`HolyBitsLLC/ha-selora-ai`), or unzip `selora_ai.zip` from the [fork's latest release](https://github.com/HolyBitsLLC/ha-selora-ai/releases/latest) into `config/custom_components/selora_ai/`. Restart Home Assistant. (Upstream install instructions remain in the [upstream repository](https://github.com/SeloraHomes/ha-selora-ai).)
 2. **Add the integration:** [![Add Selora AI to Home Assistant.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=selora_ai)
 3. **Pick a model provider** (below), then open **Selora AI** in the sidebar.
 

@@ -337,12 +337,8 @@ def pattern_store(hass) -> PatternStore:
 async def test_analyzer_saves_review_only_suggestion(
     hass: HomeAssistant, pattern_store: PatternStore, monkeypatch
 ) -> None:
-    hass.states.async_set(
-        "person.alice", "home", {"user_id": "alice-id", "friendly_name": "Alice"}
-    )
-    hass.states.async_set(
-        "light.living_room", "off", {"friendly_name": "Living Room Light"}
-    )
+    hass.states.async_set("person.alice", "home", {"user_id": "alice-id", "friendly_name": "Alice"})
+    hass.states.async_set("light.living_room", "off", {"friendly_name": "Living Room Light"})
     now = dt_util.utcnow()
     rows = []
     for days_ago in (1, 2, 3):
@@ -373,9 +369,7 @@ async def test_analyzer_saves_review_only_suggestion(
     async def fake_read(*_args, **_kwargs):
         return rows
 
-    monkeypatch.setattr(
-        "custom_components.selora_ai.manual_actions._read_raw_rows", fake_read
-    )
+    monkeypatch.setattr("custom_components.selora_ai.manual_actions._read_raw_rows", fake_read)
     options = {
         CONF_MANUAL_ACTION_ENABLED: True,
         CONF_MANUAL_ACTION_MIN_OCCURRENCES: 3,

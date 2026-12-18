@@ -472,11 +472,7 @@ async def _handle_websocket_trigger_pattern_scan(
     new_patterns = await engine.scan()
     runtime: dict[str, Any] | None = None
     for key, val in domain_data.items():
-        if (
-            not key.startswith("_")
-            and isinstance(val, dict)
-            and "manual_action_analyzer" in val
-        ):
+        if not key.startswith("_") and isinstance(val, dict) and "manual_action_analyzer" in val:
             runtime = val
             break
     if runtime is not None:

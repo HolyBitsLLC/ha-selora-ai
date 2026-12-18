@@ -164,9 +164,7 @@ async def test_soft_limit_paces_background_but_allows_interactive(hass, usage_st
     assert snapshot["next_background_at"] is not None
 
 
-async def test_local_usage_excluded_when_exempt_and_included_when_not(
-    hass, usage_store
-) -> None:
+async def test_local_usage_excluded_when_exempt_and_included_when_not(hass, usage_store) -> None:
     await usage_store.record(_event(provider="ollama", model="llama4", input_tokens=900))
     await usage_store.record(_event(provider="anthropic", input_tokens=100, cost_usd=0.5))
     options = {
